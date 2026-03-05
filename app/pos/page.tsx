@@ -105,6 +105,16 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
         }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : product.stock}</div>
       </div>
     </button>
+    {hasBatch && !outOfStock && (
+      <button
+        onClick={() => onAddBatch?.(product)}
+        className="w-full px-3 pb-2.5 text-[9px] font-black uppercase tracking-widest rounded-b-2xl transition-colors active:scale-95"
+        style={{ color: 'var(--gold)', background: 'var(--gold-dim)' }}
+      >
+        + {product.batchUnit} ({product.batchSize} pcs · {(product.batchPrice ?? (product.price * (product.batchSize ?? 1))).toLocaleString()} Ks)
+      </button>
+    )}
+    </div>
   );
 });
 
