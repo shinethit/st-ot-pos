@@ -8,6 +8,8 @@ import { useDarkMode } from '@/hooks/use-dark-mode';
 import { useKeyboardShortcuts, SHORTCUTS } from '@/hooks/use-keyboard-shortcuts';
 import { useSync } from '@/hooks/use-sync';
 import { useLiveQuery } from 'dexie-react-hooks';
+import dynamic from 'next/dynamic';
+const PWAManifest = dynamic(() => import('@/components/PWAManifest'), { ssr: false });
 import { db } from '@/lib/db';
 import { Moon, Sun, Keyboard, X } from 'lucide-react';
 
@@ -146,6 +148,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
+      <PWAManifest />
       <AppLayoutInner>{children}</AppLayoutInner>
     </AuthProvider>
   );
