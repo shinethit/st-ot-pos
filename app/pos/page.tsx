@@ -81,13 +81,12 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
   return (
     <div className={`bg-white rounded-2xl border text-left shadow-sm ${
         outOfStock ? 'border-[#2C2420]/5 opacity-50' : 'border-[#2C2420]/5'
-      }`}
-    >
-    <button
-      onClick={() => !outOfStock && onAdd(product)}
-      disabled={outOfStock}
-      className="w-full p-3 text-left transition-colors active:scale-95"
-    >
+      }`}>
+      <button
+        onClick={() => !outOfStock && onAdd(product)}
+        disabled={outOfStock}
+        className="w-full p-3 text-left transition-colors active:scale-95"
+      >
       {product.imageBase64 && (
         <div className="w-full h-16 rounded-lg overflow-hidden mb-2 -mx-0">
           <img src={product.imageBase64} className="w-full h-full object-cover" />
@@ -104,16 +103,16 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
           outOfStock ? 'bg-gray-100 text-gray-400' : product.stock < 10 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'
         }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : product.stock}</div>
       </div>
-    </button>
-    {hasBatch && !outOfStock && (
-      <button
-        onClick={() => onAddBatch?.(product)}
-        className="w-full px-3 pb-2.5 text-[9px] font-black uppercase tracking-widest rounded-b-2xl transition-colors active:scale-95"
-        style={{ color: 'var(--gold)', background: 'var(--gold-dim)' }}
-      >
-        + {product.batchUnit} ({product.batchSize} pcs · {(product.batchPrice ?? (product.price * (product.batchSize ?? 1))).toLocaleString()} Ks)
       </button>
-    )}
+      {hasBatch && !outOfStock && (
+        <button
+          onClick={() => onAddBatch?.(product)}
+          className="w-full px-3 pb-2.5 text-[9px] font-black uppercase tracking-widest rounded-b-2xl transition-colors active:scale-95"
+          style={{ color: 'var(--gold)', background: 'var(--gold-dim)' }}
+        >
+          + {product.batchUnit} ({product.batchSize} pcs · {(product.batchPrice ?? (product.price * (product.batchSize ?? 1))).toLocaleString()} Ks)
+        </button>
+      )}
     </div>
   );
 });
