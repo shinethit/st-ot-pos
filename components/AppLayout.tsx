@@ -53,7 +53,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const { isDark, toggle: toggleDark } = useDarkMode();
-  usePWAManifest();
   const { sync } = useSync();
 
   useKeyboardShortcuts({ sync: () => sync(), toggleDark });
