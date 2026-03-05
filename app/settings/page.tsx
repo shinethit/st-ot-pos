@@ -1,0 +1,630 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  db, type User, type AppSettings, hashPin,
+  getSettings, saveSettings, DEFAULT_SETTINGS,
+} from '@/lib/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useAuth } from '@/hooks/use-auth';
+import {
+  TrendingUp,
+  Barcode,
+  Store, Printer, Cloud, Shield, Users, Lock, Plus, Edit2, X,
+  Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw,
+} from 'lucide-react';
+import Image from 'next/image';
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result as string);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+}
+
+const ROLES = [
+  { value: 'admin',   label: 'Admin',   desc: 'အားလုံးကို စီမံနိုင်' },
+  { value: 'manager', label: 'Manager', desc: 'ကြည့်နိုင် + ပြင်နိုင်' },
+  { value: 'cashier', label: 'Cashier', desc: 'ရောင်းနိုင်ရုံသာ' },
+] as const;
+
+const ALL_PERMISSIONS = [
+  { key: 'pos',            label: 'POS ရောင်းချမှု',       desc: 'ရောင်းချမှု လုပ်ဆောင်နိုင်မည်' },
+  { key: 'view_reports',   label: 'Report ကြည့်ရှုမှု',    desc: 'Dashboard နှင့် Analysis' },
+  { key: 'edit_inventory', label: 'ပစ္စည်းစာရင်း ပြင်ဆင်', desc: 'ပစ္စည်း ထည့်/ဖျက်/ပြင်' },
+  { key: 'manage_users',   label: 'ဝန်ထမ်းစီမံ',          desc: 'ဝန်ထမ်း ထည့်/ဖျက်/ပြင်' },
+  { key: 'view_costs',     label: 'ဝယ်ဈေးကြည့်ရှုမှု',    desc: 'ဝယ်ဈေးနှင့် အမြတ်တွက်ချက်' },
+  { key: 'apply_discount', label: 'လျှော့ဈေးပေးမှု',      desc: 'ရောင်းတဲ့အခါ Discount ပေး' },
+  { key: 'delete_sales',   label: 'ဘောင်ချာဖျက်မှု',      desc: 'Return/Delete လုပ်နိုင်' },
+  { key: 'manage_credits', label: 'ကြွေးစာရင်းစီမံ',      desc: 'ကြွေး ထည့်/ရှင်း/ကြည့်' },
+  { key: 'manage_expenses',label: 'ကုန်ကျစရိတ်စီမံ',      desc: 'ကုန်ကျစရိတ် ထည့်/ကြည့်' },
+] as const;
+
+type PermKey = typeof ALL_PERMISSIONS[number]['key'];
+
+const ROLE_DEFAULTS: Record<string, PermKey[]> = {
+  admin:   ['pos','view_reports','edit_inventory','manage_users','view_costs','apply_discount','delete_sales','manage_credits','manage_expenses'],
+  manager: ['pos','view_reports','edit_inventory','view_costs','apply_discount','manage_credits','manage_expenses'],
+  cashier: ['pos','apply_discount'],
+};
+
+const PAPER_SIZES = [
+  { value: '80mm', label: '80mm', desc: 'Thermal မှ အဆင်ပြေ' },
+  { value: '58mm', label: '58mm', desc: 'Thermal သေး' },
+  { value: 'a5',   label: 'A5',   desc: 'ပုံမှန် စာရွက်' },
+] as const;
+
+function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-3xl border border-[#2C2420]/10 shadow-sm overflow-hidden">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-[#2C2420]/5 bg-[#2C2420]/2">
+        <div className="p-2 bg-[#2C2420]/5 rounded-xl text-[#8B6B4F]">{icon}</div>
+        <h3 className="font-display italic text-xl text-[#2C2420]">{title}</h3>
+      </div>
+      <div className="p-6 space-y-5">{children}</div>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block text-[#8B6B4F]">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+const inp = "w-full bg-[#2C2420]/5 border-none rounded-xl py-3 px-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B6B4F]/30 font-bold text-[#2C2420]";
+
+function Modal({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative w-full sm:max-w-md bg-[#FDFCF8] rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ImageUpload({ value, onChange, label }: { value: string; onChange: (b64: string) => void; label: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => ref.current?.click()}
+        className="w-full border-2 border-dashed border-[#2C2420]/15 rounded-2xl overflow-hidden hover:border-[#8B6B4F]/40 transition-colors group">
+        {value ? (
+          <div className="relative h-24">
+            <Image src={value} alt={label} fill className="object-contain p-2" />
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
+              <Upload size={18} className="text-white opacity-0 group-hover:opacity-100" />
+            </div>
+          </div>
+        ) : (
+          <div className="h-16 flex flex-col items-center justify-center gap-1.5 opacity-25">
+            <Upload size={18} />
+            <span className="text-[9px] font-black uppercase tracking-widest">{label}</span>
+          </div>
+        )}
+      </button>
+      {value && (
+        <button type="button" onClick={() => onChange('')}
+          className="absolute top-2 right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600">
+          <X size={10} />
+        </button>
+      )}
+      <input ref={ref} type="file" accept="image/*" className="hidden"
+        onChange={async e => {
+          const f = e.target.files?.[0];
+          if (f) onChange(await fileToBase64(f));
+          e.target.value = '';
+        }} />
+    </div>
+  );
+}
+
+function SaveToast({ show }: { show: boolean }) {
+  return (
+    <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-5 py-3 bg-[#2C2420] text-[#FDFCF8] rounded-2xl shadow-2xl font-black text-xs uppercase tracking-widest transition-all duration-300 ${show ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
+      <Check size={14} className="text-emerald-400" /> သိမ်းဆည်းပြီးပါပြီ
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const { session } = useAuth();
+  const isAdmin = session?.role === 'admin';
+  const [customPerms, setCustomPerms] = React.useState<PermKey[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [saveToast, setSaveToast] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [pinMsg, setPinMsg] = useState<{ type: 'error' | 'ok'; text: string } | null>(null);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const users = useLiveQuery(() => db.users.toArray());
+
+  useEffect(() => { getSettings().then(setSettings); }, []);
+
+  const handleChange = (updates: Partial<AppSettings>) => {
+    const next = { ...settings, ...updates };
+    setSettings(next);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      setIsSaving(true);
+      await saveSettings(next);
+      setIsSaving(false);
+      setSaveToast(true);
+      setTimeout(() => setSaveToast(false), 2000);
+    }, 750);
+  };
+
+  const handleSave = async () => {
+    setIsSaving(true);
+    await saveSettings(settings);
+    setIsSaving(false);
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 2000);
+  };
+
+  const handleChangeSelfPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinMsg(null);
+    if (newPin.length < 4) return setPinMsg({ type: 'error', text: 'PIN အနည်းဆုံး ၄ လုံး' });
+    if (newPin !== confirmPin) return setPinMsg({ type: 'error', text: 'PIN မကိုက်ညီပါ' });
+    const user = await db.users.where('username').equals(session!.username).first();
+    if (!user) return;
+    await db.users.update(user.id!, { pin: await hashPin(newPin) });
+    setPinMsg({ type: 'ok', text: 'PIN ပြောင်းလဲပြီးပါပြီ' });
+    setNewPin(''); setConfirmPin('');
+  };
+
+  const handleUserSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const pin = fd.get('pin') as string;
+    const role = fd.get('role') as User['role'];
+    let pinHash = editingUser?.pin ?? '';
+    if (pin) {
+      if (pin.length < 4) return alert('PIN အနည်းဆုံး ၄ လုံး');
+      pinHash = await hashPin(pin);
+    }
+    const data: Omit<User, 'id'> = {
+      username: fd.get('username') as string,
+      pin: pinHash, role,
+      permissions: customPerms.length ? customPerms : ROLE_DEFAULTS[role] ?? ['pos'],
+      createdAt: editingUser?.createdAt ?? Date.now(),
+    };
+    if (editingUser?.id) await db.users.update(editingUser.id, data);
+    else await db.users.add(data);
+    setIsUserModalOpen(false);
+    setEditingUser(null);
+  };
+
+  const previewReceipt = () => {
+    const widths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
+    const w = widths[settings.paperSize];
+    const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
+    const html = `<!DOCTYPE html><html><head><title>ပြေစာ Preview</title>
+<style>@page{size:${w} auto;margin:4mm}*{box-sizing:border-box}
+body{font-family:'Courier New',monospace;font-size:${fontSize};width:${w};margin:0 auto;padding:6px;background:#fff}
+.c{text-align:center}.b{font-weight:bold}.line{border-top:1px dashed #000;margin:5px 0}
+.row{display:flex;justify-content:space-between}
+img.logo{max-width:70%;max-height:55px;object-fit:contain;display:block;margin:0 auto 4px}
+</style></head><body>
+${settings.shopLogo ? `<img class="logo" src="${settings.shopLogo}" />` : ''}
+<div class="c b">${settings.shopName}</div>
+${settings.shopAddress ? `<div class="c">${settings.shopAddress}</div>` : ''}
+${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
+<div class="line"></div>
+<div class="row"><span>ရက်စွဲ:</span><span>${new Date().toLocaleString('my-MM')}</span></div>
+<div class="row"><span>ရောင်းသူ:</span><span>${session?.username || 'admin'}</span></div>
+<div class="line"></div>
+<div class="row"><span>Sample Product × 2</span><span>4,000</span></div>
+<div class="row"><span>Another Item × 1</span><span>1,500</span></div>
+<div class="line"></div>
+<div class="row b"><span>ကျသင့်ငွေ</span><span>5,500 MMK</span></div>
+<div class="row"><span>ငွေပေး</span><span>ငွေသား</span></div>
+<div class="line"></div>
+<div class="c">${settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်'}</div>
+</body></html>`;
+    const win = window.open('', '_blank', 'width=420,height=620');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    if (settings.showPrintPreview) setTimeout(() => win.print(), 400);
+  };
+
+  return (
+    <div className="max-w-2xl space-y-5 pb-16">
+      {/* Header */}
+      <div className="flex items-end justify-between">
+        <div>
+          <h1 className="font-display italic text-3xl md:text-4xl mb-1 text-[#2C2420]">Settings</h1>
+          <p className="opacity-40 text-[9px] font-black uppercase tracking-widest text-[#8B6B4F]">System Settings</p>
+        </div>
+        <button onClick={handleSave} disabled={isSaving}
+          className="flex items-center gap-2 px-4 py-2.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl text-xs font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
+          {isSaving ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
+          သိမ်းမည်
+        </button>
+      </div>
+
+      {/* 1. Shop Identity */}
+      <Section icon={<Store size={18} />} title="ဆိုင်အချက်အလက်">
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Field label="ဆိုင်လိုဂို (Logo)">
+              <ImageUpload value={settings.shopLogo} onChange={v => handleChange({ shopLogo: v })} label="Logo Upload" />
+            </Field>
+          </div>
+          <div className="space-y-4">
+            <Field label="Shop ID">
+              <div className="flex gap-2">
+                <div className="flex-1 bg-[#2C2420]/5 rounded-xl py-3 px-3 font-mono text-xs text-[#2C2420]/50 font-bold truncate">
+                  {settings.shopId}
+                </div>
+                <button onClick={() => { navigator.clipboard.writeText(settings.shopId); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+                  className="p-3 bg-[#2C2420]/5 rounded-xl hover:bg-[#2C2420]/10 text-[#2C2420]/40 shrink-0">
+                  {copied ? <CheckCheck size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                </button>
+              </div>
+              <p className="text-[8px] opacity-25 mt-1 font-bold">Sync တွင် ဆိုင်ကို ခွဲခြားသုံးသည်</p>
+            </Field>
+          </div>
+          <div className="col-span-2">
+            <Field label="ဆိုင်အမည်">
+              <input className={inp} value={settings.shopName} onChange={e => handleChange({ shopName: e.target.value })} />
+            </Field>
+          </div>
+          <div className="col-span-2">
+            <Field label="လိပ်စာ">
+              <textarea className={`${inp} resize-none`} rows={2} value={settings.shopAddress}
+                onChange={e => handleChange({ shopAddress: e.target.value })} placeholder="ရပ်ကွက်၊ မြို့နယ်၊ တိုင်းဒေသ..." />
+            </Field>
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <Field label="ဆိုင်ဖုန်းနံပါတ်">
+              <input className={inp} type="tel" value={settings.shopPhone}
+                onChange={e => handleChange({ shopPhone: e.target.value })} placeholder="09..." />
+            </Field>
+          </div>
+        </div>
+      </Section>
+
+      {/* 2. KPay */}
+      <Section icon={<Smartphone size={18} />} title="KPay ဆက်တင်">
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Field label="ဖုန်းနံပါတ်">
+              <input className={inp} type="tel" value={settings.kpayPhone}
+                onChange={e => handleChange({ kpayPhone: e.target.value })} placeholder="09..." />
+            </Field>
+          </div>
+          <div>
+            <Field label="KPay အမည်">
+              <input className={inp} value={settings.kpayName}
+                onChange={e => handleChange({ kpayName: e.target.value })} />
+            </Field>
+          </div>
+          <div className="col-span-2">
+            <Field label="KPay QR Code">
+              <ImageUpload value={settings.kpayQrImage} onChange={v => handleChange({ kpayQrImage: v })} label="QR Upload" />
+              <p className="text-[9px] opacity-30 mt-2 font-bold">POS တွင် KPay ရွေးသောအခါ ဤ QR ပြသပါမည်</p>
+            </Field>
+          </div>
+        </div>
+      </Section>
+
+      {/* 3. Printer */}
+      <Section icon={<Printer size={18} />} title="Printer / ပြေစာ ဆက်တင်">
+        <Field label="စာရွက်အရွယ်အစား">
+          <div className="grid grid-cols-3 gap-2">
+            {PAPER_SIZES.map(p => (
+              <button key={p.value} type="button" onClick={() => handleChange({ paperSize: p.value })}
+                className={`p-3 rounded-2xl border-2 text-left transition-colors ${
+                  settings.paperSize === p.value
+                    ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                    : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+                }`}>
+                <div className="font-black text-sm">{p.label}</div>
+                <div className={`text-[8px] font-bold mt-0.5 ${settings.paperSize === p.value ? 'opacity-60' : 'opacity-40'}`}>{p.desc}</div>
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="ပြေစာ Footer စာသား">
+          <input className={inp} value={settings.receiptFooter}
+            onChange={e => handleChange({ receiptFooter: e.target.value })} placeholder="ကျေးဇူးတင်ပါသည်" />
+        </Field>
+
+        <div className="flex items-center justify-between p-4 bg-[#2C2420]/5 rounded-2xl">
+          <div>
+            <div className="text-sm font-black text-[#2C2420]">Print Preview ပြသမည်</div>
+            <div className="text-[9px] opacity-40 font-bold mt-0.5">Print မတိုင်မီ preview ကြည့်ရမည်</div>
+          </div>
+          <button onClick={() => handleChange({ showPrintPreview: !settings.showPrintPreview })}
+            className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${settings.showPrintPreview ? 'bg-[#2C2420]' : 'bg-[#2C2420]/20'}`}>
+            <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${settings.showPrintPreview ? 'left-7' : 'left-1'}`} />
+          </button>
+        </div>
+
+        <button onClick={previewReceipt}
+          className="w-full py-3 border-2 border-dashed border-[#2C2420]/15 rounded-2xl font-black uppercase tracking-widest text-xs text-[#2C2420]/40 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors flex items-center justify-center gap-2">
+          <Printer size={14} /> ပြေစာ Preview ကြည့်မည်
+        </button>
+      </Section>
+
+      {/* 3b. Pricing & Tax */}
+      <Section icon={<TrendingUp size={18} />} title="ဈေးနှုန်းနှင့် အခွန် သတ်မှတ်ချက်">
+        <Field label={`Global Markup % (ယခု: ${settings.globalMarkupPct ?? 30}%)`}>
+          <div className="flex items-center gap-3">
+            <input type="range" min="0" max="200" step="1"
+              value={settings.globalMarkupPct ?? 30}
+              onChange={e => handleChange({ globalMarkupPct: parseFloat(e.target.value) })}
+              className="flex-1 accent-[#C5A870]" />
+            <div className="relative w-20">
+              <input type="number" min="0" max="200" step="0.5"
+                value={settings.globalMarkupPct ?? 30}
+                onChange={e => handleChange({ globalMarkupPct: parseFloat(e.target.value) || 0 })}
+                className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none focus:ring-2 pr-6 font-mono font-black" />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-black opacity-40">%</span>
+            </div>
+          </div>
+          <p className="text-[9px] opacity-40 mt-1 font-bold">
+            ဥပမာ — ဝယ်ဈေး 1,000 Ks × {(settings.globalMarkupPct ?? 30)}% = ရောင်းဈေး {Math.ceil(1000 * (1 + (settings.globalMarkupPct ?? 30) / 100)).toLocaleString()} Ks
+          </p>
+        </Field>
+
+        <div className="border-t pt-4" style={{ borderColor: 'var(--line)' }}>
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>အခွန် (Tax) ထည့်သွင်းမည်</div>
+              <div className="text-[9px] font-bold opacity-50">ဘောင်ချာတွင် Tax ထပ်ထည့်ပါမည်</div>
+            </div>
+            <button type="button"
+              onClick={() => handleChange({ taxEnabled: !(settings.taxEnabled ?? false) })}
+              className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+              style={{ background: (settings.taxEnabled ?? false) ? 'var(--ink)' : 'var(--line-strong)' }}>
+              <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${(settings.taxEnabled ?? false) ? 'left-6' : 'left-1'}`} />
+            </button>
+          </div>
+          {(settings.taxEnabled ?? false) && (
+            <Field label={`Tax % (ယခု: ${settings.taxPct ?? 0}%)`}>
+              <div className="flex items-center gap-3">
+                <input type="range" min="0" max="30" step="0.5"
+                  value={settings.taxPct ?? 0}
+                  onChange={e => handleChange({ taxPct: parseFloat(e.target.value) })}
+                  className="flex-1 accent-[#C5A870]" />
+                <div className="relative w-20">
+                  <input type="number" min="0" max="30" step="0.5"
+                    value={settings.taxPct ?? 0}
+                    onChange={e => handleChange({ taxPct: parseFloat(e.target.value) || 0 })}
+                    className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none focus:ring-2 pr-6 font-mono font-black" />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-black opacity-40">%</span>
+                </div>
+              </div>
+            </Field>
+          )}
+        </div>
+      </Section>
+
+      {/* 3c. Barcode Toggle */}
+      <Section icon={<Barcode size={18} />} title="Barcode သတ်မှတ်ချက်">
+        <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card2)' }}>
+          <div>
+            <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>Barcode Feature ဖွင့်မည်</div>
+            <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>
+              ပိတ်ရင် Inventory မှာ Barcode Field ပျောက်မည်
+            </div>
+          </div>
+          <button type="button"
+            onClick={() => handleChange({ barcodeEnabled: !(settings.barcodeEnabled ?? true) })}
+            className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+            style={{ background: (settings.barcodeEnabled ?? true) ? 'var(--ink)' : 'var(--line-strong)' }}>
+            <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${(settings.barcodeEnabled ?? true) ? 'left-6' : 'left-1'}`} />
+          </button>
+        </div>
+      </Section>
+
+      {/* 4. Google Sheets Sync */}
+      <Section icon={<Cloud size={18} />} title="Google Sheets Sync">
+        <Field label="Apps Script Web App URL">
+          <input className={`${inp} font-mono text-xs`} value={settings.syncUrl}
+            onChange={e => handleChange({ syncUrl: e.target.value })}
+            placeholder="https://script.google.com/macros/s/..." />
+        </Field>
+        <div className="space-y-2">
+          {[
+            'script.google.com တွင် Project အသစ်ဖန်တီးပါ',
+            'documentation/script.gs မှ code ကူးထည့်ပြီး Deploy → Web App လုပ်ပါ',
+            'Execute as: Me  ·  Who has access: Anyone ဖြင့် Deploy လုပ်ပါ',
+            'Web App URL ကို ဤနေရာတွင် ထည့်ပါ',
+          ].map((step, i) => (
+            <div key={i} className="flex gap-3 text-xs text-[#2C2420]/60">
+              <span className="w-5 h-5 rounded-full bg-[#2C2420]/10 flex items-center justify-center font-black text-[9px] shrink-0 mt-0.5">{i + 1}</span>
+              <span>{step}</span>
+            </div>
+          ))}
+        </div>
+        <div className="bg-amber-50 border border-amber-100 rounded-2xl p-4 text-xs text-amber-700 font-bold">
+          💡 ဆိုင်တစ်ဆိုင်ကို Sheet File တစ်ခု + GAS Script တစ်ခု — data ရောနှောမည်မဟုတ်ပါ
+        </div>
+      </Section>
+
+      {/* 5. Users */}
+      {isAdmin && (
+        <Section icon={<Users size={18} />} title="ဝန်ထမ်းများ">
+          <div className="flex justify-end">
+            <button onClick={() => { setEditingUser(null); setIsUserModalOpen(true); }}
+              className="flex items-center gap-2 px-4 py-2 bg-[#2C2420] text-[#FDFCF8] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors">
+              <Plus size={13} /> ဝန်ထမ်းအသစ်
+            </button>
+          </div>
+          <div className="space-y-2">
+            {users?.map(user => (
+              <div key={user.id} className="flex items-center justify-between p-4 bg-[#2C2420]/3 rounded-2xl border border-[#2C2420]/5">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-[#2C2420]/10 flex items-center justify-center font-black text-sm">
+                    {user.username[0].toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="font-bold text-sm text-[#2C2420] flex items-center gap-2">
+                      {user.username}
+                      {user.username === session?.username && (
+                        <span className="text-[7px] bg-[#2C2420] text-[#FDFCF8] px-1.5 py-0.5 rounded-full font-black uppercase tracking-widest">ကိုယ်</span>
+                      )}
+                    </div>
+                    <div className="text-[9px] opacity-40 uppercase font-black tracking-widest">{user.role}</div>
+                  </div>
+                </div>
+                <div className="flex gap-1">
+                  <button onClick={() => { setEditingUser(user); setIsUserModalOpen(true); }}
+                    className="p-2 hover:bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><Edit2 size={14} /></button>
+                  <button onClick={async () => {
+                    if (user.username === session?.username) return alert('မိမိကိုယ်တိုင် မဖျက်နိုင်ပါ');
+                    if (confirm(`"${user.username}" ကို ဖျက်မည်လား?`)) await db.users.delete(user.id!);
+                  }} className="p-2 hover:bg-red-50 text-red-400 rounded-xl"><Trash2 size={14} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      {/* 6. PIN Change */}
+      <Section icon={<Lock size={18} />} title="PIN ပြောင်းရန်">
+        <form onSubmit={handleChangeSelfPin} className="space-y-4">
+          <Field label="PIN အသစ်">
+            <div className="relative">
+              <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={6} required
+                className={`${inp} pr-12 font-mono tracking-widest`}
+                value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="••••" />
+              <button type="button" onClick={() => setShowPin(v => !v)}
+                className="absolute right-4 top-1/2 -translate-y-1/2 opacity-40">
+                {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </Field>
+          <Field label="PIN ထပ်ရိုက်">
+            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={6} required
+              className={`${inp} font-mono tracking-widest`}
+              value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••" />
+          </Field>
+          {pinMsg && (
+            <p className={`text-xs font-bold ${pinMsg.type === 'error' ? 'text-red-500' : 'text-emerald-600'}`}>{pinMsg.text}</p>
+          )}
+          <button type="submit"
+            className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
+            PIN ပြောင်းမည်
+          </button>
+        </form>
+      </Section>
+
+      {/* 7. Danger Zone */}
+      {isAdmin && (
+        <div className="bg-white rounded-3xl border border-red-100 shadow-sm overflow-hidden">
+          <div className="flex items-center gap-3 px-6 py-4 border-b border-red-50 bg-red-50/50">
+            <div className="p-2 bg-red-100 rounded-xl text-red-500"><Shield size={18} /></div>
+            <h3 className="font-display italic text-xl text-red-600">အန္တရာယ် ဇုန်</h3>
+          </div>
+          <div className="p-6 space-y-4">
+            <p className="text-xs text-red-400 font-bold leading-relaxed">ဒေတာ အားလုံး ဖျက်ပစ်မည်ဆိုလျှင် ပြန်မရနိုင်ပါ။</p>
+            <button onClick={async () => {
+              if (!isAdmin) return;
+              if (confirm('သတိ! ဒေတာ အားလုံး ပြန်မရနိုင်အောင် ဖျက်မည်။ ဆက်လုပ်မည်လား?')) {
+                await Promise.all([
+                  db.products.clear(), db.sales.clear(), db.customers.clear(),
+                  db.vouchers.clear(), db.syncLogs.clear(), db.expenses.clear(),
+                  db.credits.clear(), db.creditPayments.clear(),
+                ]);
+                window.location.reload();
+              }
+            }} className="w-full py-3.5 bg-red-50 text-red-600 border border-red-200 rounded-xl font-black uppercase tracking-widest text-xs hover:bg-red-100 transition-colors">
+              ဒေတာ အားလုံး ဖျက်မည်
+            </button>
+          </div>
+        </div>
+      )}
+
+      <SaveToast show={saveToast} />
+
+      {/* User Modal */}
+      <Modal open={isUserModalOpen} onClose={() => setIsUserModalOpen(false)}>
+        <div className="flex justify-between items-center mb-5">
+          <h2 className="font-display italic text-xl text-[#2C2420]">{editingUser ? 'ဝန်ထမ်းပြင်ရန်' : 'ဝန်ထမ်းအသစ်'}</h2>
+          <button onClick={() => setIsUserModalOpen(false)} className="p-1.5 hover:bg-[#2C2420]/5 rounded-full"><X size={20} /></button>
+        </div>
+        <form onSubmit={handleUserSubmit} className="space-y-4">
+          <Field label="အသုံးပြုသူအမည်">
+            <input name="username" defaultValue={editingUser?.username} required className={inp} />
+          </Field>
+          <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (အနည်းဆုံး ၄ လုံး)'}>
+            <input name="pin" type="password" inputMode="numeric" maxLength={6}
+              required={!editingUser} placeholder="••••" className={`${inp} font-mono tracking-widest`} />
+          </Field>
+          <Field label="အခန်းကဏ္ဍ">
+            <div className="grid grid-cols-3 gap-2">
+              {ROLES.map(r => (
+                <label key={r.value} className="cursor-pointer">
+                  <input type="radio" name="role" value={r.value}
+                    defaultChecked={editingUser ? editingUser.role === r.value : r.value === 'cashier'}
+                    onChange={() => setCustomPerms(ROLE_DEFAULTS[r.value] ?? ['pos'])}
+                    className="sr-only peer" />
+                  <div className="p-3 rounded-xl border-2 border-[#2C2420]/10 peer-checked:border-[#2C2420] peer-checked:bg-[#2C2420] peer-checked:text-[#FDFCF8] transition-colors text-center cursor-pointer">
+                    <div className="font-black text-xs">{r.label}</div>
+                    <div className="text-[8px] mt-0.5 opacity-60">{r.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </Field>
+
+          {/* Permission Checkboxes */}
+          <div>
+            <div className="text-[9px] font-black uppercase tracking-widest mb-2 flex items-center justify-between"
+              style={{ color: 'var(--gold)', opacity: 0.8 }}>
+              <span>ခွင့်ပြုချက်များ</span>
+              <span className="text-[8px] opacity-50 normal-case font-bold tracking-normal">Role ပြောင်းရင် auto-reset</span>
+            </div>
+            <div className="space-y-2 rounded-xl p-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+              {ALL_PERMISSIONS.map(p => (
+                <label key={p.key} className="flex items-start gap-3 cursor-pointer">
+                  <input type="checkbox"
+                    className="mt-0.5 w-4 h-4 accent-[#2C2420] shrink-0 cursor-pointer"
+                    checked={customPerms.includes(p.key as PermKey)}
+                    onChange={e => setCustomPerms(prev =>
+                      e.target.checked ? [...prev, p.key as PermKey] : prev.filter(x => x !== p.key)
+                    )} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-black" style={{ color: 'var(--ink)' }}>{p.label}</div>
+                    <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>{p.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <button type="button" onClick={() => setIsUserModalOpen(false)}
+              className="flex-1 py-3 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs">မလုပ်ပါ</button>
+            <button type="submit"
+              className="flex-1 py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F]">
+              {editingUser ? 'ပြင်မည်' : 'ထည့်မည်'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

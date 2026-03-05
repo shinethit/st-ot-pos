@@ -1,0 +1,201 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import {
+  LayoutDashboard, ShoppingCart, Package, BarChart3,
+  Settings, RefreshCw, Database, Users, DollarSign,
+  LogOut, AlertCircle, X, BookOpen, RotateCcw,
+  Truck, Wallet, Hammer,
+} from 'lucide-react';
+import { useSync } from '@/hooks/use-sync';
+import { useAuth } from '@/hooks/use-auth';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '@/lib/db';
+import { formatDistanceToNow } from 'date-fns';
+import Image from 'next/image';
+
+const NAV = [
+  {
+    section: 'Main',
+    items: [
+      { name_my: 'ပင်မ Dashboard', href: '/', icon: LayoutDashboard, shortcut: null },
+      { name_my: 'POS · အရောင်း', href: '/pos', icon: ShoppingCart, shortcut: 'F1' },
+    ],
+  },
+  {
+    section: 'Inventory',
+    items: [
+      { name_my: 'ပစ္စည်းစာရင်း', href: '/inventory', icon: Package, shortcut: 'F2' },
+      { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null },
+      { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7' },
+      { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null },
+    ],
+  },
+  {
+    section: 'Finance',
+    items: [
+      { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4' },
+      { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6' },
+    ],
+  },
+  {
+    section: 'CRM',
+    items: [
+      { name_my: 'ဝယ်သူများ', href: '/customers', icon: Users, shortcut: 'F5' },
+    ],
+  },
+  {
+    section: 'Reports',
+    items: [
+      { name_my: 'ခွဲခြမ်းစိတ်ဖြာ', href: '/analysis', icon: BarChart3, shortcut: 'F3' },
+    ],
+  },
+  {
+    section: 'System',
+    items: [
+      { name_my: 'ဆက်တင်', href: '/settings', icon: Settings, shortcut: 'F8' },
+    ],
+  },
+];
+
+export function Sidebar({ onClose }: { onClose?: () => void }) {
+  const pathname = usePathname();
+  const { sync, isSyncing, lastSync, syncError } = useSync();
+  const { session, logout } = useAuth();
+
+  // Load shop settings for branding
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+
+  const shopName = settings?.shopName;
+  const shopLogo = settings?.shopLogo;
+  const shopCategory = (settings as (typeof settings & { shopCategory?: string }) | undefined)?.shopCategory;
+
+  return (
+    <aside style={{ backgroundColor: 'var(--sidebar-bg)', borderRight: '1px solid var(--sidebar-border)' }}
+      className="w-64 h-full flex flex-col">
+
+      {/* ── System branding ── */}
+      <div className="px-4 pt-4 pb-0">
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-2">
+            {/* ST diamond logo */}
+            <div className="relative w-6 h-6 flex items-center justify-center shrink-0">
+              <div className="absolute inset-0 rotate-45 rounded-sm"
+                style={{ background: 'linear-gradient(135deg, var(--gold), var(--purple))', opacity: 0.9 }} />
+              <span className="relative text-white font-black text-[9px] z-10 leading-none">ST</span>
+            </div>
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg" style={{ background: "linear-gradient(135deg, rgba(107,33,168,0.85), rgba(88,28,135,0.9))", border: "1px solid rgba(197,168,112,0.3)", boxShadow: "0 1px 4px rgba(0,0,0,0.3)" }}><span className="text-[8px] font-black uppercase tracking-[0.15em] leading-none" style={{ color: "rgba(212,180,120,0.95)", letterSpacing: "0.12em" }}>Shine Thit</span><span className="w-px h-2.5 opacity-30" style={{ background: "rgba(212,180,120,0.6)" }} /><span className="text-[7px] font-bold uppercase tracking-widest leading-none" style={{ color: "rgba(212,180,120,0.7)" }}>Shop Mgmt</span></div>
+            </div>
+          </div>
+          {onClose && (
+            <button onClick={onClose} className="lg:hidden p-1 rounded-lg hover:bg-white/5">
+              <X size={14} style={{ color: 'rgba(242,237,216,0.4)' }} />
+            </button>
+          )}
+        </div>
+        {/* Gold deco line */}
+        <div className="deco-line mt-2" />
+      </div>
+
+      {/* ── Shop branding (if set in settings) ── */}
+      {shopName && shopName !== 'My Shop' && (
+        <div className="mx-3 mt-3 px-3 py-2.5 rounded-xl flex items-center gap-3"
+          style={{ background: 'rgba(197,162,74,0.07)', border: '1px solid rgba(197,162,74,0.14)' }}>
+          {shopLogo ? (
+            <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 border"
+              style={{ borderColor: 'var(--gold-border)' }}>
+              <Image src={shopLogo} alt={shopName} width={36} height={36}
+                className="w-full h-full object-cover" />
+            </div>
+          ) : (
+            <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 font-black text-sm"
+              style={{ background: 'linear-gradient(135deg, var(--gold-dim), var(--purple-dim))', color: 'var(--gold)', border: '1px solid var(--gold-border)' }}>
+              {shopName[0]?.toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="text-xs font-black truncate leading-tight"
+              style={{ color: 'var(--gold-light)' }}>{shopName}</div>
+            {shopCategory && (
+              <div className="text-[8px] font-bold truncate"
+                style={{ color: 'rgba(197,162,74,0.45)' }}>{shopCategory}</div>
+            )}
+            <div className="mt-1"><div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg" style={{ background: "linear-gradient(135deg, rgba(107,33,168,0.85), rgba(88,28,135,0.9))", border: "1px solid rgba(197,168,112,0.3)", boxShadow: "0 1px 4px rgba(0,0,0,0.3)" }}><span className="text-[8px] font-black uppercase tracking-[0.15em] leading-none" style={{ color: "rgba(212,180,120,0.95)", letterSpacing: "0.12em" }}>Shine Thit</span><span className="w-px h-2.5 opacity-30" style={{ background: "rgba(212,180,120,0.6)" }} /><span className="text-[7px] font-bold uppercase tracking-widest leading-none" style={{ color: "rgba(212,180,120,0.7)" }}>Shop Mgmt</span></div></div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Nav ── */}
+      <nav className="flex-1 overflow-y-auto px-3 pb-2 mt-1">
+        {NAV.map(group => (
+          <div key={group.section}>
+            <div className="sidebar-section-label">{group.section}</div>
+            {group.items.map(item => {
+              const isActive = pathname === item.href;
+              return (
+                <Link key={item.href} href={item.href} onClick={onClose}
+                  className={`sidebar-nav-item ${isActive ? 'active' : ''}`}>
+                  <item.icon size={15} className="nav-icon shrink-0" />
+                  <span className="flex-1 truncate">{item.name_my}</span>
+                  {item.shortcut && <span className="kbd shrink-0">{item.shortcut}</span>}
+                </Link>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* ── Footer ── */}
+      <div className="px-3 pb-4 space-y-2">
+        <div className="deco-line mb-2" />
+
+        {/* User */}
+        {session && (
+          <div className="flex items-center gap-2 px-2 py-2 rounded-xl"
+            style={{ background: 'rgba(197,162,74,0.06)', border: '1px solid rgba(197,162,74,0.12)' }}>
+            <div className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 font-black text-xs"
+              style={{ background: 'linear-gradient(135deg, var(--gold), var(--purple))', color: 'white' }}>
+              {session.username[0]?.toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-black truncate" style={{ color: 'var(--gold-light)' }}>
+                {session.username}
+              </div>
+              <div className="text-[8px] font-bold capitalize" style={{ color: 'rgba(197,162,74,0.4)' }}>
+                {session.role}
+              </div>
+            </div>
+            <button onClick={logout} title="ထွက်မည်"
+              className="p-1.5 rounded-lg transition-colors hover:bg-red-500/10 group shrink-0">
+              <LogOut size={13} className="group-hover:text-red-400"
+                style={{ color: 'rgba(242,237,216,0.3)' }} />
+            </button>
+          </div>
+        )}
+
+        {/* Sync */}
+        <div className="px-2 py-2.5 rounded-xl space-y-1.5"
+          style={{ background: 'rgba(197,162,74,0.04)', border: '1px solid rgba(197,162,74,0.1)' }}>
+          <div className="flex items-center justify-between">
+            <span className="text-[7px] uppercase tracking-[0.15em] font-black"
+              style={{ color: 'rgba(197,162,74,0.38)' }}>Cloud Sync</span>
+            {syncError && <AlertCircle size={9} className="text-red-400" />}
+          </div>
+          <div className="text-[8px] font-mono" style={{ color: 'rgba(242,237,216,0.28)' }}>
+            {lastSync ? `${formatDistanceToNow(lastSync)} ago` : 'Not synced yet'}
+          </div>
+          {syncError && <div className="text-[8px] text-red-400 truncate">{syncError}</div>}
+          <button onClick={sync} disabled={isSyncing}
+            className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest disabled:opacity-40 transition-colors"
+            style={{ background: 'var(--gold-dim)', border: '1px solid var(--gold-border)', color: 'var(--gold-light)' }}>
+            <RefreshCw size={9} className={isSyncing ? 'animate-spin' : ''} />
+            {isSyncing ? 'Syncing...' : 'Sync'}
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+}

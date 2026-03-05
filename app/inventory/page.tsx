@@ -1,0 +1,552 @@
+'use client';
+
+import React, { useState } from 'react';
+import { db, type Product } from '@/lib/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Plus, Search, Edit2, Trash2, AlertCircle, X, TrendingUp, AlertTriangle, Camera, ImagePlus, SlidersHorizontal, MinusCircle } from 'lucide-react';
+import { format, differenceInDays, isPast, isValid } from 'date-fns';
+
+// ── Photo Capture ────────────────────────────────────────────
+function PhotoCapture({ value, onChange }: { value?: string; onChange: (v: string | undefined) => void }) {
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const videoRef = React.useRef<HTMLVideoElement>(null);
+  const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const [showCam, setShowCam] = useState(false);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+
+  const openCamera = async () => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      setStream(s); setShowCam(true);
+      setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = s; }, 100);
+    } catch { alert('Camera မရနိုင်ပါ'); }
+  };
+  const capture = () => {
+    if (!videoRef.current || !canvasRef.current) return;
+    const v = videoRef.current, c = canvasRef.current;
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d')?.drawImage(v, 0, 0);
+    onChange(c.toDataURL('image/jpeg', 0.75));
+    stream?.getTracks().forEach(t => t.stop()); setStream(null); setShowCam(false);
+  };
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => onChange(ev.target?.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  if (showCam) return (
+    <div className="relative rounded-xl overflow-hidden" style={{ border: '1px solid var(--line)' }}>
+      <video ref={videoRef} autoPlay playsInline className="w-full" style={{ maxHeight: 200 }} />
+      <canvas ref={canvasRef} className="hidden" />
+      <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-2">
+        <button type="button" onClick={() => { stream?.getTracks().forEach(t => t.stop()); setShowCam(false); }}
+          className="px-3 py-1.5 rounded-lg text-xs font-black" style={{ background: 'rgba(0,0,0,0.6)', color: '#fff' }}>မလုပ်တော့</button>
+        <button type="button" onClick={capture}
+          className="px-4 py-1.5 rounded-lg text-xs font-black flex items-center gap-1"
+          style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+          <Camera size={12} /> ရိုက်မည်
+        </button>
+      </div>
+    </div>
+  );
+
+  if (value) return (
+    <div className="relative rounded-xl overflow-hidden group" style={{ border: '1px solid var(--line)' }}>
+      <img src={value} className="w-full object-cover" style={{ maxHeight: 140 }} />
+      <button type="button" onClick={() => onChange(undefined)}
+        className="absolute top-2 right-2 p-1.5 rounded-full bg-red-500 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+        <X size={12} />
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="flex gap-2">
+      <button type="button" onClick={openCamera}
+        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-black border transition-colors"
+        style={{ borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+        <Camera size={13} /> Camera
+      </button>
+      <button type="button" onClick={() => fileRef.current?.click()}
+        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-black border transition-colors"
+        style={{ borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+        <ImagePlus size={13} /> ဓါတ်ပုံရွေး
+      </button>
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+    </div>
+  );
+}
+
+// ── Stock Adjustment Modal ───────────────────────────────────
+function AdjustModal({ product, onClose }: { product: Product; onClose: () => void }) {
+  const [mode, setMode] = useState<'add' | 'remove'>('remove');
+  const [qty, setQty] = useState('');
+  const [reason, setReason] = useState('');
+  const REASONS = ['ပျက်စီး/သက်တမ်းကုန်', 'ဆုံးရှုံး/ပျောက်ဆုံး', 'ကိုယ်တိုင်သုံး', 'မှတ်တမ်းပြင်ဆင်', 'အခြား'];
+
+  const handleSubmit = async () => {
+    const n = parseInt(qty) || 0;
+    if (n <= 0) return;
+    const delta = mode === 'add' ? n : -n;
+    const newStock = Math.max(0, product.stock + delta);
+    await db.products.update(product.id!, { stock: newStock, updatedAt: Date.now() });
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="relative w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl border"
+        style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+        <div className="flex justify-between items-center mb-5">
+          <h3 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>Stock ပြင်ဆင်မည်</h3>
+          <button onClick={onClose} className="p-1.5 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}><X size={18} /></button>
+        </div>
+        <div className="p-3 rounded-xl mb-4 text-sm font-bold" style={{ background: 'var(--card2)', color: 'var(--ink)' }}>
+          {product.name} — လက်ကျန်: <span className="font-mono font-black" style={{ color: 'var(--gold)' }}>{product.stock}</span>
+        </div>
+        <div className="flex gap-2 mb-4">
+          {(['remove', 'add'] as const).map(m => (
+            <button key={m} type="button" onClick={() => setMode(m)}
+              className="flex-1 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest border transition-all"
+              style={mode === m
+                ? { background: m === 'remove' ? '#ef4444' : 'var(--gold)', color: m === 'remove' ? '#fff' : 'var(--ink)', borderColor: 'transparent' }
+                : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+              {m === 'remove' ? '− နုတ်မည်' : '+ ထည့်မည်'}
+            </button>
+          ))}
+        </div>
+        <div className="space-y-3">
+          <div>
+            <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အရေအတွက်</label>
+            <input type="number" min="1" value={qty} onChange={e => setQty(e.target.value)} autoFocus
+              className="w-full rounded-xl p-3 font-mono font-black text-xl focus:outline-none"
+              style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+          </div>
+          <div>
+            <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း</label>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {REASONS.map(r => (
+                <button key={r} type="button" onClick={() => setReason(r)}
+                  className="px-3 py-1.5 rounded-lg text-[10px] font-black border transition-all"
+                  style={reason === r
+                    ? { background: 'var(--ink)', color: 'var(--gold-pale)', borderColor: 'transparent' }
+                    : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                  {r}
+                </button>
+              ))}
+            </div>
+            <input value={reason} onChange={e => setReason(e.target.value)} placeholder="ကိုယ်တိုင်ရိုက်ထည့်နိုင်သည်"
+              className="w-full rounded-xl p-2.5 text-sm focus:outline-none"
+              style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+          </div>
+        </div>
+        <div className="flex gap-3 mt-5">
+          <button onClick={onClose} className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs border"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
+          <button onClick={handleSubmit} disabled={!qty || parseInt(qty) <= 0}
+            className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-30"
+            style={{ background: mode === 'remove' ? '#ef4444' : 'var(--gold)', color: mode === 'remove' ? '#fff' : 'var(--ink)' }}>
+            {mode === 'remove' ? 'နုတ်မည်' : 'ထည့်မည်'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Expiry Badge ─────────────────────────────────────────────
+function ExpiryBadge({ ts }: { ts?: number }) {
+  if (!ts) return null;
+  const d = new Date(ts);
+  if (!isValid(d)) return null;
+  const days = differenceInDays(d, new Date());
+  const expired = days < 0;
+  const urgent = days >= 0 && days <= 14;
+  const warning = days > 14 && days <= 30;
+  return (
+    <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${expired ? 'bg-red-100 text-red-700' : urgent ? 'bg-red-50 text-red-600' : warning ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-700'}`}>
+      {expired ? `ကုန်သွားပြီ (${Math.abs(days)}ရက်)` : days === 0 ? 'ယနေ့ ကုန်မည်' : `${days}ရက် ကျန်`}
+    </span>
+  );
+}
+
+// ── Main Page ────────────────────────────────────────────────
+export default function InventoryPage() {
+  const [search, setSearch] = useState('');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [adjustProduct, setAdjustProduct] = useState<Product | null>(null);
+
+  // Form state
+  const [fName, setFName] = useState('');
+  const [fBarcode, setFBarcode] = useState('');
+  const [fUnit, setFUnit] = useState('');
+  const [fCategory, setFCategory] = useState('');
+  const [fStock, setFStock] = useState('');
+  const [fCost, setFCost] = useState('');
+  const [fPrice, setFPrice] = useState('');
+  const [fMarkup, setFMarkup] = useState('');
+  const [fExpiry, setFExpiry] = useState('');
+  const [fIsService, setFIsService] = useState(false);
+  const [fImage, setFImage] = useState<string | undefined>();
+
+  const allProducts = useLiveQuery(() => db.products.toArray());
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const globalMarkup = settings?.globalMarkupPct ?? 30;
+
+  const filteredProducts = React.useMemo(() => {
+    const products = allProducts || [];
+    if (!search) return products;
+    const s = search.toLowerCase();
+    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s));
+  }, [allProducts, search]);
+
+  // Expiry alerts
+  const expiryAlerts = React.useMemo(() => {
+    return (allProducts || []).filter(p => p.expiryDate && differenceInDays(new Date(p.expiryDate), new Date()) <= 30);
+  }, [allProducts]);
+
+  const openModal = (product?: Product) => {
+    if (product) {
+      setEditingProduct(product);
+      setFName(product.name); setFBarcode(product.barcode);
+      setFUnit(product.unit); setFCategory(product.category);
+      setFStock(String(product.stock)); setFCost(String(product.cost));
+      setFPrice(String(product.price));
+      setFMarkup(product.markupPct != null ? String(product.markupPct) : '');
+      setFExpiry(product.expiryDate ? format(new Date(product.expiryDate), 'yyyy-MM-dd') : '');
+      setFIsService(product.isService ?? false);
+      setFImage(product.imageBase64);
+    } else {
+      setEditingProduct(null);
+      setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
+      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false);
+    }
+    setIsModalOpen(true);
+  };
+
+  const handleCostChange = (val: string) => {
+    setFCost(val);
+    const cost = parseFloat(val) || 0;
+    const pct = parseFloat(fMarkup !== '' ? fMarkup : String(globalMarkup)) || 0;
+    if (cost > 0) setFPrice(String(Math.ceil(cost * (1 + pct / 100))));
+  };
+  const handleMarkupChange = (val: string) => {
+    setFMarkup(val);
+    const cost = parseFloat(fCost) || 0;
+    if (cost > 0 && val !== '') setFPrice(String(Math.ceil(cost * (1 + (parseFloat(val) || 0) / 100))));
+  };
+  const handlePriceChange = (val: string) => {
+    setFPrice(val);
+    const cost = parseFloat(fCost) || 0, price = parseFloat(val) || 0;
+    if (cost > 0 && price > 0) setFMarkup(String(Math.round(((price - cost) / cost) * 100)));
+  };
+
+  const cost = parseFloat(fCost) || 0;
+  const price = parseFloat(fPrice) || 0;
+  const priceWarn = price > 0 && cost > 0 && price <= cost;
+  const priceUnset = price === 0 && fCost !== '';
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const data: Omit<Product, 'id'> = {
+      name: fName.trim(), barcode: fBarcode.trim(),
+      price: parseFloat(fPrice) || 0, cost: parseFloat(fCost) || 0,
+      lastPurchasePrice: parseFloat(fCost) || 0,
+      stock: parseInt(fStock) || 0, unit: fUnit.trim(), category: fCategory.trim(),
+      markupPct: fMarkup !== '' ? parseFloat(fMarkup) : undefined,
+      expiryDate: fExpiry ? new Date(fExpiry).getTime() : undefined,
+      imageBase64: fImage,
+      isService: fIsService,
+      updatedAt: Date.now(),
+    };
+    if (editingProduct?.id) await db.products.update(editingProduct.id, data);
+    else await db.products.add(data);
+    setIsModalOpen(false);
+  };
+
+  const deleteProduct = async (id: string) => {
+    if (confirm('ဤပစ္စည်းကို ဖျက်ရန် သေချာပါသလား?')) await db.products.delete(id);
+  };
+  const closeModal = () => { setIsModalOpen(false); setEditingProduct(null); };
+
+  const unpricedCount = (allProducts || []).filter(p => !p.isService && p.price === 0).length;
+  const belowCostCount = (allProducts || []).filter(p => !p.isService && p.price > 0 && p.price <= p.cost).length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
+        <div>
+          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>Inventory</h1>
+          <p className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>ပစ္စည်းများနှင့် လက်ကျန်များ စီမံခန့်ခွဲရန်</p>
+        </div>
+        <button onClick={() => openModal()}
+          className="flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-black uppercase tracking-widest shadow-lg"
+          style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}>
+          <Plus size={16} /> ပစ္စည်းအသစ်ထည့်မည်
+        </button>
+      </div>
+
+      {/* Alerts */}
+      {expiryAlerts.length > 0 && (
+        <div className="p-4 rounded-2xl border border-red-200 bg-red-50 space-y-1">
+          <div className="flex items-center gap-2 mb-2">
+            <AlertCircle size={16} className="text-red-600 shrink-0" />
+            <span className="text-sm font-black text-red-800">သက်တမ်းကုန်တော့မည့် ပစ္စည်းများ ({expiryAlerts.length} မျိုး)</span>
+          </div>
+          {expiryAlerts.map(p => (
+            <div key={p.id} className="flex items-center justify-between text-xs">
+              <span className="font-bold text-red-700">{p.name}</span>
+              <ExpiryBadge ts={p.expiryDate} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(unpricedCount > 0 || belowCostCount > 0) && (
+        <div className="space-y-2">
+          {unpricedCount > 0 && (
+            <div className="flex items-center gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200">
+              <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+              <span className="text-sm font-bold text-amber-800">ဈေးနှုန်း မသတ်မှတ်ရသေးသော ပစ္စည်း <span className="font-black">{unpricedCount} မျိုး</span></span>
+            </div>
+          )}
+          {belowCostCount > 0 && (
+            <div className="flex items-center gap-3 p-4 rounded-2xl bg-red-50 border border-red-200">
+              <AlertCircle size={16} className="text-red-600 shrink-0" />
+              <span className="text-sm font-bold text-red-800">ရောင်းဈေး ≤ ဝယ်ဈေး ပစ္စည်း <span className="font-black">{belowCostCount} မျိုး</span></span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="relative">
+        <Search className="absolute left-4 top-1/2 -translate-y-1/2" size={18} style={{ color: 'var(--ink-light)' }} />
+        <input type="text" placeholder="ပစ္စည်းအမည် သို့မဟုတ် ဘားကုဒ်ဖြင့် ရှာဖွေပါ..."
+          className="w-full rounded-2xl py-4 pl-12 pr-4 focus:outline-none shadow-sm"
+          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+          value={search} onChange={e => setSearch(e.target.value)} />
+      </div>
+
+      {/* Table */}
+      <div className="rounded-3xl border overflow-hidden shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[700px]">
+            <thead>
+              <tr className="border-b" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
+                {['ပစ္စည်း', 'အမျိုးအစား', 'ရောင်းဈေး', 'ဝယ်ဈေး', 'Markup', 'သက်တမ်း', 'လက်ကျန်', ''].map((h, i) => (
+                  <th key={i} className={`px-4 py-4 text-[9px] font-black uppercase tracking-widest ${i >= 2 && i <= 6 ? 'text-right' : i === 7 ? '' : 'text-left'}`}
+                    style={{ color: 'var(--gold)', opacity: 0.7 }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.map(product => {
+                const belowCost = product.price > 0 && product.price <= product.cost;
+                const unpriced = product.price === 0;
+                const markup = product.cost > 0 && product.price > 0 ? Math.round(((product.price - product.cost) / product.cost) * 100) : null;
+                const expiryDays = product.expiryDate ? differenceInDays(new Date(product.expiryDate), new Date()) : null;
+                const expired = expiryDays !== null && expiryDays < 0;
+                return (
+                  <tr key={product.id} className="border-b group"
+                    style={{ borderColor: 'var(--line)', background: expired ? 'rgba(239,68,68,0.04)' : '' }}
+                    onMouseEnter={e => !expired && (e.currentTarget.style.background = 'var(--card2)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = expired ? 'rgba(239,68,68,0.04)' : '')}>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        {product.imageBase64 && (
+                          <img src={product.imageBase64} className="w-8 h-8 rounded-lg object-cover shrink-0" />
+                        )}
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                          <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{product.name}</div>
+                          {product.isService && (
+                            <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full"
+                              style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>SVC</span>
+                          )}
+                        </div>
+                          <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>{(settings?.barcodeEnabled ?? true) && product.barcode ? `${product.barcode} · ` : ''}{product.unit}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3"><span className="text-[9px] font-black uppercase tracking-wider" style={{ color: 'var(--gold)', opacity: 0.7 }}>{product.category}</span></td>
+                    <td className="px-4 py-3 text-right">
+                      {unpriced ? <span className="text-[9px] font-black text-amber-600 bg-amber-50 px-2 py-1 rounded-full">မသတ်မှတ်ရသေး</span>
+                        : <span className={`font-mono font-black text-sm ${belowCost ? 'text-red-500' : ''}`} style={!belowCost ? { color: 'var(--ink)' } : {}}>{product.price.toLocaleString()}</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-sm" style={{ color: 'var(--ink2)' }}>{product.cost > 0 ? product.cost.toLocaleString() : '—'}</td>
+                    <td className="px-4 py-3 text-right">
+                      {markup !== null && <span className={`text-[9px] font-black px-2 py-1 rounded-full ${markup < 0 ? 'bg-red-50 text-red-600' : markup < 10 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-700'}`}>{markup > 0 ? '+' : ''}{markup}%</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right"><ExpiryBadge ts={product.expiryDate} /></td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <span className={`font-mono font-black text-base ${product.stock === 0 ? 'text-gray-400' : product.stock < 10 ? 'text-red-500' : ''}`}
+                          style={product.stock >= 10 ? { color: 'var(--gold)' } : {}}>{product.stock}</span>
+                        {product.stock < 10 && <AlertCircle size={12} className="text-red-400 animate-pulse" />}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button onClick={() => setAdjustProduct(product)}
+                          className="p-1.5 rounded-lg transition-colors hover:opacity-70" style={{ color: 'var(--gold)' }} title="Stock ပြင်ဆင်မည်">
+                          <SlidersHorizontal size={13} />
+                        </button>
+                        <button onClick={() => openModal(product)} className="p-1.5 rounded-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>
+                          <Edit2 size={13} />
+                        </button>
+                        <button onClick={() => deleteProduct(product.id!)} className="p-1.5 rounded-lg text-red-400 hover:bg-red-50">
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredProducts.length === 0 && (
+                <tr><td colSpan={8} className="py-20 text-center font-display italic text-xl" style={{ opacity: 0.2 }}>Inventory မရှိသေးပါ</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add/Edit Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={closeModal} />
+          <div className="relative w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl max-h-[92vh] overflow-y-auto border"
+            style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            <div className="flex justify-between items-center mb-5">
+              <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>
+                {editingProduct ? 'ပစ္စည်းပြင်ဆင်ရန်' : 'ပစ္စည်းအသစ်ထည့်ရန်'}
+              </h2>
+              <button onClick={closeModal} className="p-2 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}><X size={20} /></button>
+            </div>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Product Photo */}
+              <div>
+                <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပစ္စည်းဓါတ်ပုံ</label>
+                <PhotoCapture value={fImage} onChange={setFImage} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2">
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပစ္စည်းအမည်</label>
+                  <input value={fName} onChange={e => setFName(e.target.value)} required
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+
+                {/* Service toggle */}
+                <div className="col-span-2">
+                  <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+                    <div>
+                      <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>Service Item</div>
+                      <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                        Stock မသိမ်းဘဲ ရောင်းချနိုင်မည် (ဆေးထိုးခ၊ ပြုပြင်ခ...)
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setFIsService(v => !v)}
+                      className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                      style={{ background: fIsService ? 'var(--gold)' : 'var(--line-strong)' }}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${fIsService ? 'left-6' : 'left-1'}`} />
+                    </button>
+                  </div>
+                </div>
+                {(settings?.barcodeEnabled ?? true) && (
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဘားကုဒ်</label>
+                  <input value={fBarcode} onChange={e => setFBarcode(e.target.value)}
+                    required={settings?.barcodeEnabled ?? true}
+                    placeholder={settings?.barcodeEnabled ? '' : 'မလိုအပ်ပါ'}
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+                )}
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ယူနစ်</label>
+                  <input value={fUnit} onChange={e => setFUnit(e.target.value)} placeholder="ခု, ထုပ်..." required
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အမျိုးအစား</label>
+                  <input value={fCategory} onChange={e => setFCategory(e.target.value)} required
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+                {!fIsService && (
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>လက်ကျန်</label>
+                  <input type="number" value={fStock} onChange={e => setFStock(e.target.value)} required={!fIsService}
+                    className="w-full rounded-xl p-3 font-mono font-black focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+                )}
+                <div className="col-span-2">
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>သက်တမ်းကုန်မည့်ရက်</label>
+                  <input type="date" value={fExpiry} onChange={e => setFExpiry(e.target.value)}
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+              </div>
+
+              {/* Pricing */}
+              <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+                <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဈေးနှုန်း</div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--ink-light)' }}>ဝယ်ဈေး (MMK)</label>
+                    <input type="number" step="1" value={fCost} onChange={e => handleCostChange(e.target.value)} placeholder="0"
+                      className="w-full rounded-xl p-3 font-mono font-black focus:outline-none"
+                      style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[9px] uppercase font-black tracking-widest" style={{ color: 'var(--ink-light)' }}>Markup %</label>
+                      <button type="button" onClick={() => { setFMarkup(''); const c = parseFloat(fCost)||0; if(c>0) setFPrice(String(Math.ceil(c*(1+globalMarkup/100)))); }}
+                        className="text-[8px] font-black px-2 py-0.5 rounded-full" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
+                        Global {globalMarkup}%
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input type="number" step="0.5" value={fMarkup} onChange={e => handleMarkupChange(e.target.value)} placeholder={`${globalMarkup}`}
+                        className="w-full rounded-xl p-3 font-mono font-black focus:outline-none pr-7"
+                        style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-black" style={{ color: 'var(--ink-light)' }}>%</span>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--ink-light)' }}>ရောင်းဈေး (MMK)</label>
+                  <input type="number" step="1" value={fPrice} onChange={e => handlePriceChange(e.target.value)} placeholder="0"
+                    className="w-full rounded-xl p-3 font-mono font-black text-lg focus:outline-none"
+                    style={{ background: 'var(--card)', border: `1px solid ${priceWarn ? '#ef4444' : priceUnset ? '#f59e0b' : 'var(--line)'}`, color: priceWarn ? '#ef4444' : 'var(--ink)' }} />
+                  {priceWarn && <div className="flex items-center gap-1 mt-1.5 text-red-600 text-xs font-bold"><AlertCircle size={12} />ဝယ်ဈေးထက် နည်းနေသည် — အရှုံးဖြင့် ရောင်းနေမည်</div>}
+                  {priceUnset && !priceWarn && <div className="flex items-center gap-1 mt-1.5 text-amber-600 text-xs font-bold"><AlertTriangle size={12} />ရောင်းဈေး မသတ်မှတ်ရသေးပါ</div>}
+                  {!priceWarn && !priceUnset && price > 0 && cost > 0 && <div className="flex items-center gap-1 mt-1.5 text-emerald-600 text-xs font-bold"><TrendingUp size={12} />တစ်ခုရောင်းတိုင်း {(price-cost).toLocaleString()} MMK အမြတ် ({Math.round(((price-cost)/cost)*100)}%)</div>}
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-1">
+                <button type="button" onClick={closeModal} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်တော့ပါ</button>
+                <button type="submit" className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs"
+                  style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                  {editingProduct ? 'သိမ်းဆည်းမည်' : 'ထည့်မည်'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Stock Adjustment Modal */}
+      {adjustProduct && <AdjustModal product={adjustProduct} onClose={() => setAdjustProduct(null)} />}
+    </div>
+  );
+}

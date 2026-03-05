@@ -1,0 +1,175 @@
+'use client';
+
+import React, { useState } from 'react';
+import { db, type Customer } from '@/lib/db';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Plus, Search, Edit2, Trash2, Phone, Award, TrendingUp, X } from 'lucide-react';
+
+export default function CustomersPage() {
+  const [search, setSearch] = useState('');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+
+  const allCustomers = useLiveQuery(() => db.customers.toArray());
+
+  const filteredCustomers = React.useMemo(() => {
+    const customers = allCustomers || [];
+    if (!search) return customers;
+    const s = search.toLowerCase();
+    return customers.filter(c =>
+      c.name.toLowerCase().includes(s) || c.phone.includes(s) || c.customerId.includes(s)
+    );
+  }, [allCustomers, search]);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const now = Date.now();
+    const data: Omit<Customer, 'id'> = {
+      customerId: fd.get('customerId') as string,
+      name: fd.get('name') as string,
+      phone: fd.get('phone') as string,
+      points: editingCustomer ? editingCustomer.points : 0,
+      totalSpent: editingCustomer ? editingCustomer.totalSpent : 0,
+      createdAt: editingCustomer ? editingCustomer.createdAt : now,
+    };
+    if (editingCustomer?.id) {
+      await db.customers.update(editingCustomer.id, data);
+    } else {
+      await db.customers.add(data);
+    }
+    setIsModalOpen(false);
+    setEditingCustomer(null);
+  };
+
+  const deleteCustomer = async (id: string) => {
+    if (confirm('ဤဝယ်သူကို ဖျက်ရန် သေချာပါသလား?')) await db.customers.delete(id);
+  };
+
+  const closeModal = () => { setIsModalOpen(false); setEditingCustomer(null); };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex justify-between items-end">
+        <div>
+          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>Customers</h1>
+          <p className="text-sm font-bold uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>
+            အဖွဲ့ဝင်များနှင့် အမှတ်များကို စီမံခန့်ခွဲရန်
+          </p>
+        </div>
+        <button
+          onClick={() => { setEditingCustomer(null); setIsModalOpen(true); }}
+          className="flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-black uppercase tracking-widest transition-all active:scale-95 shadow-lg"
+          style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}
+        >
+          <Plus size={16} /> ဝယ်သူအသစ်
+        </button>
+      </div>
+
+      <div className="relative">
+        <Search className="absolute left-4 top-1/2 -translate-y-1/2" size={18} style={{ color: 'var(--ink-light)' }} />
+        <input
+          type="text"
+          placeholder="အမည်၊ ဖုန်းနံပါတ် သို့မဟုတ် ID ဖြင့် ရှာဖွေပါ..."
+          className="w-full rounded-2xl py-4 pl-12 pr-4 focus:outline-none shadow-sm"
+          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+        {filteredCustomers.map(customer => (
+          <div key={customer.id} className="p-6 rounded-3xl border shadow-sm"
+            style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            <div className="flex justify-between items-start mb-5">
+              <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-black text-xl"
+                style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
+                {customer.name[0]}
+              </div>
+              <div className="flex gap-1">
+                <button onClick={() => { setEditingCustomer(customer); setIsModalOpen(true); }}
+                  className="p-2 rounded-xl opacity-40 hover:opacity-100 transition-opacity"
+                  style={{ color: 'var(--ink)' }}>
+                  <Edit2 size={15} />
+                </button>
+                <button onClick={() => deleteCustomer(customer.id!)}
+                  className="p-2 rounded-xl opacity-40 hover:opacity-100 transition-opacity text-red-400 hover:bg-red-50">
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+            <div className="mb-5">
+              <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--gold)', opacity: 0.6 }}>
+                ID: {customer.customerId}
+              </div>
+              <h3 className="font-display italic text-2xl mb-1" style={{ color: 'var(--ink)' }}>{customer.name}</h3>
+              <div className="flex items-center gap-2 text-sm" style={{ color: 'var(--ink2)' }}>
+                <Phone size={13} />{customer.phone}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4 pt-4 border-t" style={{ borderColor: 'var(--line)' }}>
+              <div>
+                <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>
+                  <Award size={11} className="inline mr-1" />ရမှတ်
+                </div>
+                <div className="font-mono font-black text-xl" style={{ color: 'var(--gold)' }}>{customer.points}</div>
+              </div>
+              <div>
+                <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>
+                  <TrendingUp size={11} className="inline mr-1" />စုစုပေါင်း
+                </div>
+                <div className="font-mono font-black text-base" style={{ color: 'var(--ink)' }}>{customer.totalSpent.toLocaleString()}</div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {filteredCustomers.length === 0 && (
+        <div className="py-20 text-center font-display italic text-2xl" style={{ opacity: 0.2 }}>ဝယ်သူစာရင်း မရှိသေးပါ</div>
+      )}
+
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={closeModal} />
+          <div className="relative w-full max-w-lg rounded-t-3xl sm:rounded-3xl p-6 md:p-8 shadow-2xl border"
+            style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            <div className="flex justify-between items-center mb-8">
+              <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>
+                {editingCustomer ? 'ဝယ်သူအချက်အလက်ပြင်ရန်' : 'ဝယ်သူအသစ်ထည့်ရန်'}
+              </h2>
+              <button onClick={closeModal} className="p-2 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}>
+                <X size={22} />
+              </button>
+            </div>
+            <form onSubmit={handleSubmit} className="space-y-5">
+              {[
+                { name: 'customerId', label: 'ဝယ်သူ ID', placeholder: 'ဥပမာ- OT-001', val: editingCustomer?.customerId },
+                { name: 'name', label: 'ဝယ်သူအမည်', placeholder: '', val: editingCustomer?.name },
+                { name: 'phone', label: 'ဖုန်းနံပါတ်', placeholder: '09...', val: editingCustomer?.phone },
+              ].map(f => (
+                <div key={f.name}>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>{f.label}</label>
+                  <input name={f.name} defaultValue={f.val} required placeholder={f.placeholder}
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
+              ))}
+              <div className="flex gap-3 pt-2">
+                <button type="button" onClick={closeModal}
+                  className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်တော့ပါ</button>
+                <button type="submit"
+                  className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs"
+                  style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                  {editingCustomer ? 'ပြင်ဆင်မှုသိမ်းမည်' : 'စာရင်းသွင်းမည်'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

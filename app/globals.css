@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+/* ── Pyidaungsu Font (Myanmar) ──────────────────── */
+@font-face {
+  font-family: 'Pyidaungsu';
+  src: url('/fonts/Pyidaungsu-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Pyidaungsu';
+  src: url('/fonts/Pyidaungsu-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── Myanmar text — always use Pyidaungsu, never italic ── */
+.myanmar, [lang="my"] *,
+p, span, button, label, input, textarea, select, td, th, li, div {
+  font-style: normal !important;
+}
+
+
+
+@theme {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
+}
+
+/* ══════════════════════════════════════════════════
+   SHIN THIT SHOP MANAGEMENT SYSTEM
+   Light:  ဆင်စွယ်ဖြူ + ရွှေ + ခရမ်း
+   Dark:   ခရမ်းနု + ရွှေ
+   ══════════════════════════════════════════════════ */
+:root {
+  --bg:             #F8F8F8;
+  --bg2:            #F0F0EE;
+  --sidebar-bg:     #1E0D3C;
+  --sidebar-border: rgba(197,162,74,0.14);
+  --ink:            #1A0F2E;
+  --ink2:           rgba(26,15,46,0.55);
+  --ink-light:      rgba(26,15,46,0.32);
+  --gold:           #C5A24A;
+  --gold-light:     #E2C06A;
+  --gold-pale:      #F0D898;
+  --gold-dim:       rgba(197,162,74,0.13);
+  --gold-border:    rgba(197,162,74,0.28);
+  --purple:         #6B3FA0;
+  --purple-light:   #9267CC;
+  --purple-dim:     rgba(107,63,160,0.1);
+  --card:           #FFFFFF;
+  --card2:          #F4F4F2;
+  --line:           rgba(26,15,46,0.07);
+  --line-strong:    rgba(26,15,46,0.13);
+  --dot:            rgba(26,15,46,0.04);
+}
+
+html.dark {
+  --bg:             #2D1B4E;
+  --bg2:            #3A2460;
+  --sidebar-bg:     #1E0D3C;
+  --sidebar-border: rgba(197,162,74,0.15);
+  --ink:            #F2EDD8;
+  --ink2:           rgba(242,237,216,0.65);
+  --ink-light:      rgba(242,237,216,0.4);
+  --gold:           #E2C06A;
+  --gold-light:     #EED080;
+  --gold-pale:      #F5E2A8;
+  --gold-dim:       rgba(226,192,106,0.12);
+  --gold-border:    rgba(226,192,106,0.25);
+  --purple:         #9267CC;
+  --purple-light:   #B08AE8;
+  --purple-dim:     rgba(146,103,204,0.15);
+  --card:           #3A2460;
+  --card2:          #452B72;
+  --line:           rgba(242,237,216,0.1);
+  --line-strong:    rgba(242,237,216,0.16);
+  --dot:            rgba(197,162,74,0.06);
+}
+
+body {
+  font-family: 'Pyidaungsu', var(--font-sans), serif;
+  background-color: var(--bg);
+  color: var(--ink);
+  background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-attachment: fixed;
+  -webkit-tap-highlight-color: transparent;
+}
+html, body { overscroll-behavior: none; }
+.min-h-screen { min-height: 100dvh; }
+
+@media (min-width: 1024px) {
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--gold-border); border-radius: 10px; }
+}
+
+/* ── Dark mode overrides ─────────────────────────── */
+html.dark .bg-white          { background-color: var(--card)  !important; }
+html.dark .bg-\[\#FDFCF8\]   { background-color: var(--bg)    !important; }
+html.dark .bg-\[\#FAFAF7\]   { background-color: var(--bg)    !important; }
+html.dark .bg-\[\#F8F8F8\]   { background-color: var(--bg)    !important; }
+html.dark .bg-\[\#F9F8F3\]   { background-color: var(--card2) !important; }
+html.dark .bg-\[\#F4F4F2\]   { background-color: var(--card2) !important; }
+
+html.dark .bg-\[\#2C2420\]\/5  { background-color: rgba(242,237,216,0.06) !important; }
+html.dark .bg-\[\#2C2420\]\/3  { background-color: rgba(242,237,216,0.04) !important; }
+html.dark .bg-\[\#2C2420\]\/2  { background-color: rgba(242,237,216,0.03) !important; }
+html.dark .bg-\[\#2C2420\]\/10 { background-color: rgba(242,237,216,0.08) !important; }
+
+html.dark .text-\[\#2C2420\]   { color: var(--ink)        !important; }
+html.dark .text-\[\#1A0F2E\]   { color: var(--ink)        !important; }
+html.dark .text-\[\#8B6B4F\]   { color: var(--gold)       !important; }
+html.dark .text-\[\#C5A880\]   { color: var(--gold-light) !important; }
+
+html.dark .border-\[\#2C2420\]\/10 { border-color: var(--line)        !important; }
+html.dark .border-\[\#2C2420\]\/5  { border-color: var(--line)        !important; }
+html.dark .border-\[\#2C2420\]\/20 { border-color: var(--line-strong) !important; }
+html.dark .border-white             { border-color: var(--line)        !important; }
+
+html.dark .divide-\[\#2C2420\]\/5 > * + * { border-color: var(--line) !important; }
+
+html.dark .opacity-40 { opacity: 0.65 !important; }
+html.dark .opacity-30 { opacity: 0.55 !important; }
+html.dark .opacity-20 { opacity: 0.45 !important; }
+
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: rgba(242,237,216,0.07) !important;
+  color: var(--ink) !important;
+  border-color: var(--line) !important;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: var(--ink-light) !important;
+}
+
+html.dark .hover\:bg-\[\#2C2420\]\/5:hover  { background-color: rgba(242,237,216,0.06) !important; }
+html.dark .hover\:bg-\[\#2C2420\]\/10:hover { background-color: rgba(242,237,216,0.09) !important; }
+
+html.dark main    { background-color: var(--bg) !important; }
+html.dark .sticky { background-color: var(--bg) !important; border-color: var(--line) !important; }
+
+/* ── Components ──────────────────────────────────── */
+.deco-line {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gold), var(--gold-pale), var(--gold), transparent);
+  opacity: 0.45;
+}
+
+.col-header {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 11px;
+  opacity: 0.5;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--gold);
+}
+.data-value { font-family: var(--font-mono); letter-spacing: -0.02em; }
+
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 900;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(197,162,74,0.12);
+  color: rgba(197,162,74,0.5);
+  border: 1px solid rgba(197,162,74,0.15);
+}
+
+/* ── Sidebar ─────────────────────────────────────── */
+.sidebar-section-label {
+  font-size: 8px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: rgba(197,162,74,0.38);
+  padding: 14px 14px 4px;
+}
+.sidebar-nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 12px; border-radius: 10px;
+  font-size: 13px; font-weight: 700;
+  color: rgba(242,237,216,0.5);
+  transition: all 0.15s ease;
+  text-decoration: none; cursor: pointer;
+  border: 1px solid transparent;
+}
+.sidebar-nav-item:hover {
+  background: rgba(197,162,74,0.08);
+  color: var(--gold-light);
+  border-color: rgba(197,162,74,0.12);
+}
+.sidebar-nav-item.active {
+  background: linear-gradient(135deg, rgba(197,162,74,0.18), rgba(107,63,160,0.1));
+  color: var(--gold-light);
+  border-color: var(--gold-border);
+}
+.sidebar-nav-item .nav-icon { color: rgba(242,237,216,0.28); transition: color 0.15s; }
+.sidebar-nav-item:hover .nav-icon { color: var(--gold); }
+.sidebar-nav-item.active .nav-icon { color: var(--gold); }
+.sidebar-nav-item.active .kbd {
+  background: rgba(197,162,74,0.2);
+  color: rgba(197,162,74,0.7);
+}
+
+/* ── Transitions ─────────────────────────────────── */
+*, *::before, *::after {
+  transition-property: background-color, border-color, color;
+  transition-duration: 0.15s;
+  transition-timing-function: ease;
+}
+button, a, [class*="transition"] {
+  transition-property: background-color, border-color, color, opacity, transform, box-shadow;
+  transition-duration: 0.15s;
+}
+button, a { touch-action: manipulation; }
+/* ── Myanmar text helper ─────────────────────────── */
+.font-myanmar {
+  font-family: 'Pyidaungsu', sans-serif !important;
+  font-style: normal !important;
+}
+
+/* Prevent italic on Myanmar unicode range */
+@supports (font-family: 'Pyidaungsu') {
+  *:lang(my) { font-style: normal !important; }
+}
