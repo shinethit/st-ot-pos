@@ -75,15 +75,18 @@ ${sale.pointsEarned > 0 ? `<div class="c">ရရှိသောအမှတ်: 
 }
 
 // ── Memoised product card ─────────────────────────────────────
-const ProductCard = React.memo(function ProductCard({ product, onAdd }: { product: Product; onAdd: (p: Product) => void }) {
+const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch }: { product: Product; onAdd: (p: Product) => void; onAddBatch?: (p: Product) => void }) {
   const outOfStock = !product.isService && product.stock === 0;
+  const hasBatch = product.batchEnabled && product.batchSize && product.batchUnit;
   return (
+    <div className={`bg-white rounded-2xl border text-left shadow-sm ${
+        outOfStock ? 'border-[#2C2420]/5 opacity-50' : 'border-[#2C2420]/5'
+      }`}
+    >
     <button
       onClick={() => !outOfStock && onAdd(product)}
       disabled={outOfStock}
-      className={`bg-white p-3 rounded-2xl border text-left transition-colors active:scale-95 shadow-sm ${
-        outOfStock ? 'border-[#2C2420]/5 opacity-50 cursor-not-allowed' : 'border-[#2C2420]/5 hover:border-[#8B6B4F]/40'
-      }`}
+      className="w-full p-3 text-left transition-colors active:scale-95"
     >
       {product.imageBase64 && (
         <div className="w-full h-16 rounded-lg overflow-hidden mb-2 -mx-0">
@@ -220,7 +223,7 @@ export default function PosPage() {
     const products = allProducts || [];
     if (!debouncedSearch) return products;
     const s = debouncedSearch.toLowerCase();
-    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s));
+    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s) || (p.sku ?? '').toLowerCase().includes(s));
   }, [allProducts, debouncedSearch]);
 
   const filteredCustomers = useMemo(() => {
@@ -263,15 +266,33 @@ export default function PosPage() {
     setSvcName(''); setSvcPrice(''); setServiceModal(false);
   };
 
-  const addToCart = useCallback((product: Product) => {
-    if (!product.isService && product.stock === 0) return; // block out-of-stock only for non-service
+  const addToCart = useCallback((product: Product, asBatch = false) => {
+    if (!product.isService && product.stock === 0) return;
+    const batchSize = product.batchSize ?? 1;
+    const usePrice = asBatch
+      ? (product.batchPrice ?? product.price * batchSize)
+      : product.price;
+    const batchKey = asBatch ? `${product.id!}_batch` : product.id!;
     setCart(prev => {
-      const ex = prev.find(i => i.productId === product.id);
+      const ex = prev.find(i => i.productId === batchKey);
       if (ex) {
-        if (!product.isService && ex.quantity >= product.stock) return prev;
-        return prev.map(i => i.productId === product.id ? { ...i, quantity: i.quantity + 1 } : i);
+        const nextQty = ex.quantity + 1;
+        const pcsNeeded = asBatch ? nextQty * batchSize : nextQty;
+        if (!product.isService && pcsNeeded > product.stock) return prev;
+        return prev.map(i => i.productId === batchKey ? { ...i, quantity: i.quantity + 1 } : i);
       }
-      return [...prev, { productId: product.id!, name: product.name, price: product.price, quantity: 1, discountAmount: 0, discountType: 'fixed', discountValue: 0 }];
+      const pcsNeeded = asBatch ? batchSize : 1;
+      if (!product.isService && pcsNeeded > product.stock) return prev;
+      return [...prev, {
+        productId: batchKey,
+        name: asBatch ? `${product.name} (${product.batchUnit ?? 'Batch'})` : product.name,
+        price: usePrice,
+        quantity: 1,
+        discountAmount: 0, discountType: 'fixed' as const, discountValue: 0,
+        isBatch: asBatch,
+        batchSize: asBatch ? batchSize : undefined,
+        batchUnit: asBatch ? (product.batchUnit ?? 'Batch') : undefined,
+      }];
     });
   }, []);
 
@@ -334,8 +355,12 @@ export default function PosPage() {
       createdBy: session?.username ?? 'unknown',
     });
     for (const item of cart) {
-      const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, { stock: Math.max(0, p.stock - item.quantity) });
+      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+      const p = await db.products.get(realProductId);
+      if (p && !p.isService) {
+        const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+        await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
+      }
     }
     if (currentCustomer?.id) {
       await db.customers.update(currentCustomer.id, {
@@ -368,8 +393,12 @@ export default function PosPage() {
       synced: 0,
     });
     for (const item of cart) {
-      const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, { stock: Math.max(0, p.stock - item.quantity) });
+      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+      const p = await db.products.get(realProductId);
+      if (p && !p.isService) {
+        const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+        await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
+      }
     }
     setCheckoutDone(true);
   };
@@ -606,7 +635,7 @@ export default function PosPage() {
         <div className="flex-1 overflow-y-auto">
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
             {filteredProducts.map(p => (
-              <ProductCard key={p.id} product={p} onAdd={addToCart} />
+              <ProductCard key={p.id} product={p} onAdd={addToCart} onAddBatch={(p) => addToCart(p, true)} />
             ))}
             {filteredProducts.length === 0 && (
               <div className="col-span-4 py-20 text-center opacity-20 italic font-display text-xl">ပစ္စည်းမတွေ့ပါ</div>

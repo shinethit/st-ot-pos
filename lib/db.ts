@@ -3,6 +3,7 @@ import Dexie, { type Table } from 'dexie';
 export interface Product {
   id?: string;
   name: string;
+  sku?: string;            // Stock Keeping Unit — ကိုယ်ပိုင် ကုဒ်
   barcode: string;
   price: number;
   cost: number;
@@ -15,6 +16,12 @@ export interface Product {
   imageBase64?: string;      // product photo
   isService?: boolean;
   reorderPoint?: number;     // alert when stock <= this
+  barcodeEnabled?: boolean;
+  // Batch/Package fields
+  batchEnabled?: boolean;      // ပစ္စည်းကို Batch ဖြင့် ရောင်းနိုင်သလား
+  batchSize?: number;          // 1 Batch = batchSize pcs (e.g. 12 for dozen)
+  batchUnit?: string;          // Batch unit name (e.g. 'Dozen', 'Box', 'Pack')
+  batchPrice?: number;         // Batch ရောင်းဈေး (optional, auto-calc if not set)
   updatedAt: number;
 }
 
@@ -138,6 +145,9 @@ export interface SaleItem {
   discountAmount: number;
   discountType: 'fixed' | 'percent';
   discountValue: number;
+  isBatch?: boolean;       // true = selling by batch/package
+  batchSize?: number;      // how many pcs per batch
+  batchUnit?: string;      // e.g. 'Dozen'
 }
 
 export interface InventoryVoucher {

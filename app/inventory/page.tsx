@@ -192,6 +192,10 @@ export default function InventoryPage() {
   const [fExpiry, setFExpiry] = useState('');
   const [fIsService, setFIsService] = useState(false);
   const [fImage, setFImage] = useState<string | undefined>();
+  const [fBatchEnabled, setFBatchEnabled] = useState(false);
+  const [fBatchSize, setFBatchSize] = useState('');
+  const [fBatchUnit, setFBatchUnit] = useState('');
+  const [fBatchPrice, setFBatchPrice] = useState('');
 
   const allProducts = useLiveQuery(() => db.products.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
@@ -220,10 +224,14 @@ export default function InventoryPage() {
       setFExpiry(product.expiryDate ? format(new Date(product.expiryDate), 'yyyy-MM-dd') : '');
       setFIsService(product.isService ?? false);
       setFImage(product.imageBase64);
+      setFBatchEnabled(product.batchEnabled ?? false);
+      setFBatchSize(product.batchSize ? String(product.batchSize) : '');
+      setFBatchUnit(product.batchUnit ?? '');
+      setFBatchPrice(product.batchPrice ? String(product.batchPrice) : '');
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
-      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false);
+      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
     }
     setIsModalOpen(true);
   };
@@ -368,7 +376,7 @@ export default function InventoryPage() {
                               style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>SVC</span>
                           )}
                         </div>
-                          <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>{(settings?.barcodeEnabled ?? true) && product.barcode ? `${product.barcode} · ` : ''}{product.unit}</div>
+                          <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>{(settings?.barcodeEnabled ?? true) && product.barcode ? `${product.barcode} · ` : ''}{product.unit}{product.sku ? ` · SKU: ${product.sku}` : ''}</div>
                         </div>
                       </div>
                     </td>
@@ -457,6 +465,57 @@ export default function InventoryPage() {
                     </button>
                   </div>
                 </div>
+
+                {/* Batch / Package */}
+                {!fIsService && (
+                <div className="rounded-xl p-3 border" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
+                  <div className="flex items-center justify-between mb-2">
+                    <div>
+                      <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>Batch / Package</div>
+                      <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                        Package နှင့် Pcs နှစ်မျိုးလုံး ရောင်းချနိုင်မည်
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => setFBatchEnabled(v => !v)}
+                      className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                      style={{ background: fBatchEnabled ? 'var(--gold)' : 'var(--line-strong)' }}>
+                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${fBatchEnabled ? 'left-6' : 'left-1'}`} />
+                    </button>
+                  </div>
+                  {fBatchEnabled && (
+                    <div className="grid grid-cols-3 gap-2 mt-3">
+                      <div>
+                        <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>Batch အမည်</label>
+                        <input value={fBatchUnit} onChange={e => setFBatchUnit(e.target.value)}
+                          placeholder="Dozen / Box / Pack"
+                          className="w-full rounded-xl p-2.5 text-xs focus:outline-none"
+                          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                      </div>
+                      <div>
+                        <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>1 Batch = ? Pcs</label>
+                        <input type="number" min="2" value={fBatchSize} onChange={e => setFBatchSize(e.target.value)}
+                          placeholder="12"
+                          className="w-full rounded-xl p-2.5 font-mono font-black text-xs focus:outline-none"
+                          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                      </div>
+                      <div>
+                        <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>Batch ဈေး (Ks)</label>
+                        <input type="number" value={fBatchPrice} onChange={e => setFBatchPrice(e.target.value)}
+                          placeholder="auto"
+                          className="w-full rounded-xl p-2.5 font-mono font-black text-xs focus:outline-none"
+                          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                      </div>
+                      {fBatchSize && fBatchUnit && (
+                        <div className="col-span-3 rounded-lg px-3 py-2 text-[10px] font-bold"
+                          style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
+                          1 {fBatchUnit} = {fBatchSize} {fUnit || 'pcs'}
+                          {fBatchPrice ? ` · Batch ဈေး: ${parseFloat(fBatchPrice).toLocaleString()} Ks` : fPrice ? ` · Batch ဈေး (auto): ${(parseFloat(fPrice) * parseInt(fBatchSize)).toLocaleString()} Ks` : ''}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                )}
                 {(settings?.barcodeEnabled ?? true) && (
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဘားကုဒ်</label>
@@ -467,6 +526,12 @@ export default function InventoryPage() {
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
                 )}
+                <div>
+                  <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>SKU</label>
+                  <input value={fSku} onChange={e => setFSku(e.target.value)} placeholder="ABC-001 (မဖြစ်မနေ မဟုတ်)"
+                    className="w-full rounded-xl p-3 focus:outline-none"
+                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                </div>
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ယူနစ်</label>
                   <input value={fUnit} onChange={e => setFUnit(e.target.value)} placeholder="ခု, ထုပ်..." required

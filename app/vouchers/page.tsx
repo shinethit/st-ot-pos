@@ -226,7 +226,7 @@ export default function VouchersPage() {
       {/* Header */}
       <div className="flex justify-between items-end">
         <div>
-          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>ပစ္စည်းအဝင် ဘောက်ချာများ</h1>
+          <h1 className="font-display italic text-4xl mb-2" style={{ color: 'var(--ink)' }}>Vouchers</h1>
           <p className="text-sm font-bold uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>
             ပစ္စည်းအဝင်များနှင့် ဝယ်ယူမှုကုန်ကျစရိတ်များ မှတ်တမ်းတင်ရန်
           </p>
@@ -306,7 +306,7 @@ export default function VouchersPage() {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60" onClick={closeModal} />
-          <div className="relative w-full max-w-5xl h-[90vh] rounded-3xl flex flex-col overflow-hidden shadow-2xl border"
+          <div className="relative w-full max-w-5xl h-[95dvh] sm:h-[90vh] rounded-3xl flex flex-col overflow-hidden shadow-2xl border"
             style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}>
 
             {/* Modal Header */}
@@ -320,9 +320,9 @@ export default function VouchersPage() {
               </button>
             </div>
 
-            <div className="flex-1 flex overflow-hidden">
+            <div className="flex-1 flex flex-col sm:flex-row overflow-hidden">
               {/* Left — product search */}
-              <div className="w-64 border-r flex flex-col p-4 gap-3 shrink-0"
+              <div className="sm:w-64 border-b sm:border-b-0 sm:border-r flex flex-col p-4 gap-3 shrink-0"
                 style={{ borderColor: 'var(--line)', background: 'var(--card)' }}>
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={14} style={{ color: 'var(--ink-light)' }} />

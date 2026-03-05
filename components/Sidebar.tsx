@@ -31,11 +31,13 @@ const NAV = [
       { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null },
       { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7' },
       { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null },
+      { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null },
     ],
   },
   {
     section: 'Finance',
     items: [
+      { name_my: 'Cash Session', href: '/cash', icon: Wallet, shortcut: null },
       { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4' },
       { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6' },
     ],

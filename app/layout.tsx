@@ -24,8 +24,18 @@ const display = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: 'Shin Thit Shop Management System',
+  title: 'Shine Thit POS',
   description: 'ဆိုင်စီမံခန့်ခွဲမှု စနစ် — Offline-first, cloud-synced.',
+  manifest: '/api/manifest',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'ST POS',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
+    'theme-color': '#2D1B4E',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
