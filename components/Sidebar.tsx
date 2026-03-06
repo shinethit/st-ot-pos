@@ -28,24 +28,24 @@ const NAV = [
     section: 'Inventory',
     items: [
       { name_my: 'ပစ္စည်းစာရင်း', href: '/inventory', icon: Package, shortcut: 'F2' },
-      { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null },
-      { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7' },
-      { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null },
-      { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null },
+      { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null, perm: 'edit_inventory' },
+      { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7', perm: 'pos' },
+      { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null, perm: 'edit_inventory' },
+      { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null, perm: 'edit_inventory' },
     ],
   },
   {
     section: 'Finance',
     items: [
-      { name_my: 'Cash Session', href: '/cash', icon: Wallet, shortcut: null },
-      { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4' },
-      { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6' },
+      { name_my: 'Cash Session', href: '/cash', icon: Wallet, shortcut: null, perm: 'view_reports' },
+      { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4', perm: 'manage_credits' },
+      { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6', perm: 'manage_expenses' },
     ],
   },
   {
     section: 'CRM',
     items: [
-      { name_my: 'ဝယ်သူများ', href: '/customers', icon: Users, shortcut: 'F5' },
+      { name_my: 'ဝယ်သူများ', href: '/customers', icon: Users, shortcut: 'F5', perm: 'pos' },
     ],
   },
   {
@@ -135,7 +135,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         {NAV.map(group => (
           <div key={group.section}>
             <div className="sidebar-section-label">{group.section}</div>
-            {group.items.map(item => {
+            {group.items.filter(item => canSee((item as { perm?: string | null }).perm ?? null)).map(item => {
               const isActive = pathname === item.href;
               return (
                 <Link key={item.href} href={item.href} onClick={onClose}
