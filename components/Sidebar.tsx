@@ -66,6 +66,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
   const pathname = usePathname();
   const { sync, isSyncing, lastSync, syncError } = useSync();
   const { session, logout } = useAuth();
+  const sessionPerms: string[] = (session as { permissions?: string[] } | null)?.permissions ?? [];
+  const isAdmin = sessionPerms.includes('all');
+  const canSee = (perm: string | null) => !perm || isAdmin || sessionPerms.includes(perm);
 
   // Load shop settings for branding
   const settings = useLiveQuery(() => db.settings.toCollection().first());
