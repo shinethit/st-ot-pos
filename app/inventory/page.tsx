@@ -192,6 +192,7 @@ export default function InventoryPage() {
   const [fExpiry, setFExpiry] = useState('');
   const [fIsService, setFIsService] = useState(false);
   const [fImage, setFImage] = useState<string | undefined>();
+  const [fSku, setFSku] = useState('');
   const [fBatchEnabled, setFBatchEnabled] = useState(false);
   const [fBatchSize, setFBatchSize] = useState('');
   const [fBatchUnit, setFBatchUnit] = useState('');
@@ -224,6 +225,7 @@ export default function InventoryPage() {
       setFExpiry(product.expiryDate ? format(new Date(product.expiryDate), 'yyyy-MM-dd') : '');
       setFIsService(product.isService ?? false);
       setFImage(product.imageBase64);
+      setFSku(product.sku ?? '');
       setFBatchEnabled(product.batchEnabled ?? false);
       setFBatchSize(product.batchSize ? String(product.batchSize) : '');
       setFBatchUnit(product.batchUnit ?? '');
@@ -231,7 +233,7 @@ export default function InventoryPage() {
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
-      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
+      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(''); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
     }
     setIsModalOpen(true);
   };
@@ -268,7 +270,12 @@ export default function InventoryPage() {
       markupPct: fMarkup !== '' ? parseFloat(fMarkup) : undefined,
       expiryDate: fExpiry ? new Date(fExpiry).getTime() : undefined,
       imageBase64: fImage,
+      sku: fSku.trim() || undefined,
       isService: fIsService,
+      batchEnabled: fBatchEnabled,
+      batchSize: fBatchEnabled && fBatchSize ? parseInt(fBatchSize) : undefined,
+      batchUnit: fBatchEnabled && fBatchUnit ? fBatchUnit : undefined,
+      batchPrice: fBatchEnabled && fBatchPrice ? parseFloat(fBatchPrice) : undefined,
       updatedAt: Date.now(),
     };
     if (editingProduct?.id) await db.products.update(editingProduct.id, data);
