@@ -180,19 +180,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  if (session && !hasAccess) {
-    return (
-      <div className="min-h-screen flex items-center justify-center flex-col gap-4"
-        style={{ backgroundColor: 'var(--bg)' }}>
-        <div className="text-6xl">🔒</div>
-        <div className="font-bold text-lg" style={{ color: 'var(--ink)' }}>ဝင်ခွင့်မရှိပါ</div>
-        <div className="text-sm opacity-50" style={{ color: 'var(--ink)' }}>ဤ page ကို ကြည့်ရှုခွင့် မရှိသေးပါ</div>
-        <a href="/" className="mt-2 px-4 py-2 rounded-xl font-bold text-sm"
-          style={{ background: 'var(--gold)', color: '#1a0a00' }}>Dashboard သို့ ပြန်သွားမည်</a>
-      </div>
-    );
-  }
-
   return (
     <AuthProvider>
       <PWAManifest />
