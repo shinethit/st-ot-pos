@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { useAuth, AuthProvider } from '@/hooks/use-auth';
 import LoginScreen from './LoginScreen';
@@ -75,6 +76,29 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 
   if (!session) return <LoginScreen />;
 
+  const pathname = usePathname();
+
+  // ── Route → Permission map ────────────────────────────────
+  const ROUTE_PERMS: Record<string, string> = {
+    '/inventory': 'edit_inventory',
+    '/vouchers':  'edit_inventory',
+    '/assets':    'edit_inventory',
+    '/suppliers': 'edit_inventory',
+    '/analysis':  'view_reports',
+    '/credits':   'manage_credits',
+    '/expenses':  'manage_expenses',
+    '/customers': 'pos',
+    '/returns':   'pos',
+    '/cash':      'view_reports',
+    '/settings':  'manage_users',
+  };
+
+  const sessionPerms: string[] = (session as { permissions?: string[] } | null)?.permissions ?? [];
+  const isAdmin = sessionPerms.includes('all');
+  const requiredPerm = ROUTE_PERMS[pathname ?? ''];
+  const hasAccess = !requiredPerm || isAdmin || sessionPerms.includes(requiredPerm);
+
+
   return (
     <div className="flex h-screen overflow-hidden" style={{ backgroundColor: 'var(--bg)' }}>
       {/* Mobile overlay */}
@@ -146,6 +170,19 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  if (session && !hasAccess) {
+    return (
+      <div className="min-h-screen flex items-center justify-center flex-col gap-4"
+        style={{ backgroundColor: 'var(--bg)' }}>
+        <div className="text-6xl">🔒</div>
+        <div className="font-bold text-lg" style={{ color: 'var(--ink)' }}>ဝင်ခွင့်မရှိပါ</div>
+        <div className="text-sm opacity-50" style={{ color: 'var(--ink)' }}>ဤ page ကို ကြည့်ရှုခွင့် မရှိသေးပါ</div>
+        <a href="/" className="mt-2 px-4 py-2 rounded-xl font-bold text-sm"
+          style={{ background: 'var(--gold)', color: '#1a0a00' }}>Dashboard သို့ ပြန်သွားမည်</a>
+      </div>
+    );
+  }
+
   return (
     <AuthProvider>
       <PWAManifest />
