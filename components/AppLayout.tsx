@@ -73,8 +73,13 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     '/cash':      'view_reports',
     '/settings':  'manage_users',
   };
-  const sessionPerms: string[] = (session as { permissions?: string[] } | null)?.permissions ?? [];
-  const isAdmin = sessionPerms.includes('all');
+  // Use role for admin check; load full permissions from DB
+  const isAdmin = session?.role === 'admin';
+  const userRecord = useLiveQuery(
+    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    [session?.userId]
+  );
+  const sessionPerms: string[] = userRecord?.permissions ?? [];
   const requiredPerm = ROUTE_PERMS[pathname ?? ''];
   const hasAccess = !requiredPerm || isAdmin || sessionPerms.includes(requiredPerm);
 
