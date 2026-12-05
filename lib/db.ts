@@ -73,6 +73,113 @@ export interface Quotation {
   convertedSaleId?: string;
 }
 
+export interface FeePlan {
+  id?: string;
+  name: string;
+  grade: string;
+  amount: number;                 // > 0
+  period: 'monthly' | 'term';
+  dueDay?: number;                // 1–31, monthly only
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Student {
+  id?: string;
+  studentId?: string;             // optional permanent number; exact-duplicate blocked
+  name: string;
+  grade: string;                  // free text
+  guardianName: string;
+  guardianPhone: string;
+  customerId?: string;            // optional link to a customers row (payer)
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FeeBill {
+  id?: string;
+  billNo: string;                 // FB-yyyyMMddHHmmss
+  studentId: string;
+  studentName: string;            // snapshot
+  grade: string;                  // snapshot
+  planId?: string;
+  planName: string;               // snapshot
+  periodLabel: string;            // e.g. "2026 ဇွန်" / "Term 1 2026"
+  amount: number;
+  discountAmount: number;
+  discountType: 'fixed' | 'percent';
+  discountValue: number;
+  discountReason?: string;
+  total: number;                  // amount − discountAmount, ≥ 0
+  paidAmount: number;
+  status: 'open' | 'partial' | 'paid' | 'void';
+  dueDate?: number;
+  voidReason?: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface FeePayment {
+  id?: string;
+  billId?: string;                // exactly one of billId / enrollmentId set
+  enrollmentId?: string;          // exactly one of billId / enrollmentId set
+  amount: number;                 // > 0, capped at remaining
+  method: 'cash' | 'kpay' | 'card';
+  note?: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface Course {
+  id?: string;
+  name: string;
+  description?: string;
+  fee: number;                    // ≥ 0; 0 = free
+  trainer?: string;
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CourseBatch {
+  id?: string;
+  courseId: string;
+  name: string;                   // unique per course among ACTIVE batches
+  startDate?: number;
+  endDate?: number;               // must be ≥ startDate when both set
+  schedule: string;               // free-text label ONLY — not a timetable
+  capacity?: number;              // empty = unlimited; else positive integer
+  trainer?: string;               // overrides course trainer for display
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Enrollment {
+  id?: string;
+  batchId: string;
+  studentId?: string;             // exactly one of studentId / customerId set
+  customerId?: string;            // exactly one of studentId / customerId set
+  name: string;                   // snapshot
+  phone?: string;                 // snapshot
+  courseName: string;             // snapshot
+  batchName: string;              // snapshot
+  total: number;
+  discountAmount: number;
+  discountType: 'fixed' | 'percent';
+  discountValue: number;
+  discountReason?: string;
+  paidAmount: number;
+  status: 'open' | 'partial' | 'paid' | 'cancelled';
+  cancelReason?: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface UnitLevel {
   name: string;
   // How many BASE units one of this level holds (e.g. 12 for a dozen).
@@ -341,6 +448,8 @@ export interface ShopModules {
   recipe: boolean;
   tables: boolean;
   expiry: boolean;
+  fees: boolean;     // NEW in 2.4 — default OFF
+  courses: boolean;  // NEW in 2.4 — default OFF
 }
 
 export interface AppSettings {
@@ -392,6 +501,13 @@ export class PosDatabase extends Dexie {
   assetRepairs!: Table<AssetRepair>;
   diningTables!: Table<DiningTable>;
   quotations!: Table<Quotation>;
+  feePlans!: Table<FeePlan>;
+  students!: Table<Student>;
+  feeBills!: Table<FeeBill>;
+  feePayments!: Table<FeePayment>;
+  courses!: Table<Course>;
+  courseBatches!: Table<CourseBatch>;
+  enrollments!: Table<Enrollment>;
 
   constructor() {
     // Renamed in v2.1; pre-2.1 data is copied once at boot (see
@@ -512,6 +628,37 @@ export class PosDatabase extends Dexie {
       diningTables: '++id, name, active',
       quotations: '++id, quoteNo, status, createdAt, customerId',
     });
+
+    // Version 10 — v2.4 school modules: seven new tables. All 19
+    // existing stores redeclared verbatim from version 9 above.
+    this.version(10).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
+      feePlans: '++id, grade, active',
+      students: '++id, studentId, grade, guardianPhone, name',
+      feeBills: '++id, studentId, status, dueDate, createdAt',
+      feePayments: '++id, billId, enrollmentId, createdAt',
+      courses: '++id, name, active',
+      courseBatches: '++id, courseId, startDate, active',
+      enrollments: '++id, batchId, studentId, customerId, status, createdAt',
+    });
   }
 }
 
@@ -565,7 +712,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // New shops start Core-only; existing shops are auto-detected once
   // in the AppLayout gate (lib/modules.ts). Must match the inline
   // all-false literal there; db.ts must NOT import lib/modules.ts.
-  modules: { service: false, units: false, recipe: false, tables: false, expiry: false },
+  modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false },
 };
 
 export async function saveSettings(updates: Partial<AppSettings>): Promise<void> {

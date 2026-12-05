@@ -7,11 +7,11 @@ import {
   LayoutDashboard, ShoppingCart, Package, BarChart3,
   Settings, Database, Users, DollarSign,
   LogOut, X, BookOpen, RotateCcw, FileText,
-  Truck, Wallet, Hammer,
+  Truck, Wallet, Hammer, GraduationCap,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from '@/lib/db';
+import { db, type ShopModules } from '@/lib/db';
 import Image from 'next/image';
 
 const NAV = [
@@ -39,12 +39,19 @@ const NAV = [
       { name_my: 'Cash Session', href: '/cash', icon: Wallet, shortcut: null, perm: 'view_reports' },
       { name_my: 'အကြွေး', href: '/credits', icon: BookOpen, shortcut: 'F4', perm: 'manage_credits' },
       { name_my: 'အသုံးစရိတ်', href: '/expenses', icon: DollarSign, shortcut: 'F6', perm: 'manage_expenses' },
+      { name_my: 'လခ · ကျောင်းလခ', href: '/fees', icon: BookOpen, shortcut: null, perm: 'manage_credits', module: 'fees' },
     ],
   },
   {
     section: 'CRM',
     items: [
       { name_my: 'ဝယ်သူများ', href: '/customers', icon: Users, shortcut: 'F5', perm: 'pos' },
+    ],
+  },
+  {
+    section: 'School',
+    items: [
+      { name_my: 'သင်တန်း', href: '/courses', icon: GraduationCap, shortcut: null, perm: 'pos', module: 'courses' },
     ],
   },
   {
@@ -74,6 +81,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
   // Load shop settings for branding
   const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const moduleOn = (module?: keyof ShopModules) => !module || settings?.modules?.[module] === true;
 
   const shopName = settings?.shopName;
   const shopLogo = settings?.shopLogo;
@@ -140,7 +148,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         {NAV.map(group => (
           <div key={group.section}>
             <div className="sidebar-section-label">{group.section}</div>
-            {group.items.filter(item => canSee((item as { perm?: string | null }).perm ?? null)).map(item => {
+            {group.items.filter(item => canSee((item as { perm?: string | null }).perm ?? null) && moduleOn((item as { module?: keyof ShopModules }).module)).map(item => {
               const isActive = pathname === item.href;
               return (
                 <Link key={item.href} href={item.href} onClick={onClose}

@@ -1,15 +1,15 @@
 {
-  "version": "2.3",
-  "buildNumber": 4,
+  "version": "2.4",
+  "buildNumber": 5,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "Module များ ထည့်ထားပါတယ် — Service၊ အဆင့်ဆင့် ယူနစ်၊ Recipe၊ စားပွဲ၊ သက်တမ်းကုန် Module တွေကို Settings မှာ ဖွင့်/ပိတ်နိုင်ပြီး၊ ဆိုင်ဟောင်းတွေမှာ ဒေတာအရ အလိုအလျောက် ဖွင့်ပေးထားပါတယ်။ ပိတ်ထားလည်း Data မပျက်ပါ။",
-    "အဆင့်ဆင့် ယူနစ် (ဒါဇင်/ကတ်) ထည့်နိုင်ပါပြီ — လက်ကျန်ကို အကြီးဆုံး ယူနစ်မှ စပြီး ပြထားပြီး၊ ဘယ် Level နဲ့မဆို အရေအတွက် ထည့်နိုင်ပါတယ်။",
-    "Google Sheets Sync ကို ဖြုတ်လိုက်ပါပြီ — အသုံးမပြုတော့ပါ။"
+    "ကျောင်းလခ Module ထည့်ထားပါတယ် — လခပုံစံ၊ ကျောင်းသားစာရင်း၊ လခထုတ်ခြင်း၊ ငွေသွင်းခြင်း၊ ကြွေးကျန်ကို လခ စာမျက်နှာမှာ လုပ်နိုင်ပါပြီ။",
+    "သင်တန်း Module ထည့်ထားပါတယ် — သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်ကို သင်တန်း စာမျက်နှာမှာ လုပ်နိုင်ပါပြီ။",
+    "Module တွေကို Settings မှာ အချိန်မရွေး ဖွင့်/ပိတ်နိုင်ပြီး၊ ပိတ်ထားတဲ့ Module ရဲ့ ခလုတ်တွေ ပျောက်သွားမယ်၊ Data တွေ မပျက်ပါ။"
   ],
   "changesEn": [
-    "Shop modules were added: Service, Units, Recipe, Tables and Expiry can be switched on or off in Settings; existing shops had them auto-enabled from their data. Switching one off never deletes data.",
-    "Packaging levels (dozen / card) can now be set: stock shows largest-first with the remainder, and quantities can be entered in any level.",
-    "Google Sheets Sync was removed, as it is no longer used."
+    "The Fees module was added: fee plans, a student roster, bill issue, payments and arrears now live on the Fees page.",
+    "The Courses module was added: courses, batches, sign-ups and seat limits now live on the Courses page.",
+    "Both modules can be switched on or off at any time in Settings; switching one off hides only its entry buttons and never deletes data."
   ]
 }

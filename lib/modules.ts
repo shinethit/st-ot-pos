@@ -7,8 +7,9 @@
 // (db.settings.toCollection().first()) — never the getSettings()
 // merge, which would see the all-OFF defaults and re-run every boot,
 // overwriting manual toggles. If the raw row already carries a
-// 'modules' field, detection skips entirely (all-OFF is a valid user
-// choice). On any failure it returns false so boot proceeds
+// 'modules' field, detection merges in any keys added by a
+// later version (fees/courses in v2.4) without touching the
+// existing toggles, and skips only when every key is present. On any failure it returns false so boot proceeds
 // Core-only, and the next launch retries.
 import { db, saveSettings, type ShopModules } from './db';
 
@@ -18,6 +19,8 @@ export const DEFAULT_MODULES: ShopModules = {
   recipe: false,
   tables: false,
   expiry: false,
+  fees: false,
+  courses: false,
 };
 
 // Minimal shape shared by sale and credit items for detection.
@@ -90,7 +93,7 @@ export async function detectModules(): Promise<ShopModules> {
     detectTables(),
     detectExpiry(),
   ]);
-  return { service, units, recipe, tables, expiry };
+  return { service, units, recipe, tables, expiry, fees: false, courses: false };
 }
 
 // Module-level promise guard: StrictMode double-invokes the boot
@@ -102,7 +105,19 @@ export function ensureModulesInitialized(): Promise<boolean> {
   initPromise = (async () => {
     try {
       const raw = await db.settings.toCollection().first();
-      if (raw && raw.modules) return true;
+      if (raw && raw.modules && raw.modules.service !== undefined && raw.modules.units !== undefined && raw.modules.recipe !== undefined && raw.modules.tables !== undefined && raw.modules.expiry !== undefined && raw.modules.fees !== undefined && raw.modules.courses !== undefined) return true;
+      if (raw && raw.modules) {
+        // v2.3 row: keep every existing toggle exactly as the owner
+        // set it; add only the two new keys, OFF. Each key keeps its
+        // own stored value when present (never overwritten with OFF).
+        const modules: ShopModules = {
+          ...raw.modules,
+          fees: raw.modules.fees ?? false,
+          courses: raw.modules.courses ?? false,
+        };
+        await saveSettings({ modules });
+        return true;
+      }
       const modules = await detectModules();
       await saveSettings({ modules });
       return true;

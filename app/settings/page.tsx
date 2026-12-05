@@ -284,6 +284,8 @@ export default function SettingsPage() {
         recipe: 'Recipe',
         tables: 'စားပွဲ',
         expiry: 'သက်တမ်းကုန်',
+        fees: 'ကျောင်းလခ',
+        courses: 'သင်တန်း',
       };
       if (!confirm(names[key] + ' ကို ပိတ်လိုက်ရင် သက်ဆိုင်ရာ ခလုတ်တွေ ပျောက်သွားမယ်။ Data တွေက မပျက်ပါ — ပြန်ဖွင့်ရင် အကုန်ပြန်ပေါ်ပါတယ်။ ဆက်လုပ်မည်လား?')) return;
     }
@@ -448,6 +450,8 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           { key: 'recipe', nameMy: 'Recipe', nameEn: 'Recipe + Modifier', desc: 'Recipe + Modifier ရွေးချယ်မှု။ ပိတ်ရင် ဟင်းပွဲများ ပျောက်ပြီး၊ Modifier ပါပစ္စည်းများ အခြေခံဈေးဖြင့် ရောင်းမည်။' },
           { key: 'tables', nameMy: 'စားပွဲ', nameEn: 'Tables', desc: 'စားပွဲ ရွေးခြင်း + ဆိုင်မှာစား / ယူသွားမည် / ပို့ဆောင်မည်။ ပိတ်ရင် စားပွဲစီမံခန့်ခွဲမှု ပျောက်မည်။' },
           { key: 'expiry', nameMy: 'သက်တမ်းကုန်', nameEn: 'Expiry', desc: 'သက်တမ်းကုန် ရက် ထည့်ခြင်း + သတိပေးချက်များ။ ပိတ်ရင် သက်တမ်းကုန် သတိပေးချက်များ ပျောက်မည်။' },
+          { key: 'fees', nameMy: 'ကျောင်းလခ', nameEn: 'Fees', desc: 'လခစာရင်း၊ ကျောင်းသားစာရင်း၊ ကြွေးကျန်။ ပိတ်ရင် လခထုတ်ခြင်းနှင့် ငွေသွင်းခြင်း ခလုတ်များ ပျောက်မည်။' },
+          { key: 'courses', nameMy: 'သင်တန်း', nameEn: 'Courses', desc: 'သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်။ ပိတ်ရင် အပ်နှံခြင်း ခလုတ်များ ပျောက်မည်။' },
         ] as const).map(m => (
           <div key={m.key} className="flex items-center justify-between gap-3">
             <div className="min-w-0">

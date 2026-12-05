@@ -71,6 +71,8 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     '/customers': 'pos',
     '/returns':   'pos',
     '/quotations':'pos',
+    '/fees':      'manage_credits',
+    '/courses':   'pos',
     '/cash':      'view_reports',
     '/settings':  'manage_users',
   };
