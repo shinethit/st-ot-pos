@@ -2,16 +2,18 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  db, type User, type AppSettings, type DiningTable, hashPin,
+  db, type User, type AppSettings, type DiningTable, type ShopModules, hashPin,
   getSettings, saveSettings, DEFAULT_SETTINGS,
 } from '@/lib/db';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
 import {
   TrendingUp,
   Barcode,
-  Store, Printer, Cloud, Shield, Users, Lock, Plus, Edit2, X,
+  Store, Printer, Shield, Users, Lock, Plus, Edit2, X,
   Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw,
+  Layers,
 } from 'lucide-react';
 import Image from 'next/image';
 
@@ -268,6 +270,26 @@ export default function SettingsPage() {
     return () => { cancelled = true; };
   }, []);
 
+  // Module toggles (v2.3): the single source is settings.modules.
+  // A pre-v2.3 row has no modules field, so the getSettings() merge
+  // supplies DEFAULT_MODULES (all OFF). Changing a toggle is
+  // Admin-only; the section itself is visible to anyone who can
+  // open Settings (the route already requires manage_users/admin).
+  const modules: ShopModules = settings.modules ?? DEFAULT_MODULES;
+  const toggleModule = (key: keyof ShopModules, value: boolean) => {
+    if (!value) {
+      const names: Record<keyof ShopModules, string> = {
+        service: 'Service',
+        units: 'Units (အဆင့်ဆင့် ယူနစ်)',
+        recipe: 'Recipe',
+        tables: 'စားပွဲ',
+        expiry: 'သက်တမ်းကုန်',
+      };
+      if (!confirm(names[key] + ' ကို ပိတ်လိုက်ရင် သက်ဆိုင်ရာ ခလုတ်တွေ ပျောက်သွားမယ်။ Data တွေက မပျက်ပါ — ပြန်ဖွင့်ရင် အကုန်ပြန်ပေါ်ပါတယ်။ ဆက်လုပ်မည်လား?')) return;
+    }
+    handleChange({ modules: { ...modules, [key]: value } });
+  };
+
   const handleChange = (updates: Partial<AppSettings>) => {
     const next = { ...settings, ...updates };
     setSettings(next);
@@ -417,6 +439,34 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
         </div>
       </Section>
 
+      {/* 1b. Modules */}
+      <Section icon={<Layers size={18} />} title="Module များ">
+        <p className="text-[9px] font-bold opacity-50 -mt-2">လိုအပ်တဲ့ Module တွေကိုသာ ဖွင့်ပါ။ ပိတ်ထားတဲ့ Module ရဲ့ ခလုတ်တွေ ပျောက်သွားမယ်၊ Data တွေ မပျက်ပါ။</p>
+        {([
+          { key: 'service', nameMy: 'Service', nameEn: 'Service', desc: 'Service ပစ္စည်း ရောင်းခြင်း + ဧရိယာ (sq ft) ဈေး။ ပိတ်ရင် +Svc ခလုတ်နှင့် Service ပစ္စည်းများ ပျောက်မည်။' },
+          { key: 'units', nameMy: 'အဆင့်ဆင့် ယူနစ်', nameEn: 'Units + Batch', desc: 'အဆင့်ဆင့် ယူနစ် (ဒါဇင်/ကတ်) + ဒသမ အရေအတွက် + Batch။ ပိတ်ရင် အရေအတွက်များ ကိန်းပြည့်သာ ဖြစ်မည်။' },
+          { key: 'recipe', nameMy: 'Recipe', nameEn: 'Recipe + Modifier', desc: 'Recipe + Modifier ရွေးချယ်မှု။ ပိတ်ရင် ဟင်းပွဲများ ပျောက်ပြီး၊ Modifier ပါပစ္စည်းများ အခြေခံဈေးဖြင့် ရောင်းမည်။' },
+          { key: 'tables', nameMy: 'စားပွဲ', nameEn: 'Tables', desc: 'စားပွဲ ရွေးခြင်း + ဆိုင်မှာစား / ယူသွားမည် / ပို့ဆောင်မည်။ ပိတ်ရင် စားပွဲစီမံခန့်ခွဲမှု ပျောက်မည်။' },
+          { key: 'expiry', nameMy: 'သက်တမ်းကုန်', nameEn: 'Expiry', desc: 'သက်တမ်းကုန် ရက် ထည့်ခြင်း + သတိပေးချက်များ။ ပိတ်ရင် သက်တမ်းကုန် သတိပေးချက်များ ပျောက်မည်။' },
+        ] as const).map(m => (
+          <div key={m.key} className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>{m.nameMy} <span className="opacity-40 text-[10px]">{m.nameEn}</span></div>
+              <div className="text-[9px] font-bold opacity-50 mt-0.5">{m.desc}</div>
+            </div>
+            <button type="button" disabled={!isAdmin}
+              onClick={() => toggleModule(m.key, !modules[m.key])}
+              className="w-11 h-6 rounded-full transition-colors relative shrink-0 disabled:opacity-40"
+              style={{ background: modules[m.key] ? 'var(--ink)' : 'var(--line-strong)' }}>
+              <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${modules[m.key] ? 'left-6' : 'left-1'}`} />
+            </button>
+          </div>
+        ))}
+        {!isAdmin && (
+          <p className="text-[9px] font-bold opacity-50">Module ဖွင့်/ပိတ်ကို Admin သာလျှင် ပြောင်းနိုင်သည်</p>
+        )}
+      </Section>
+
       {/* 2. KPay */}
       <Section icon={<Smartphone size={18} />} title="KPay ဆက်တင်">
         <div className="grid grid-cols-2 gap-4">
@@ -482,6 +532,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
       </Section>
 
       {/* 3a. Dining Tables */}
+      {modules.tables && (
       <Section icon={<Store size={18} />} title="စားပွဲ">
         <div className="space-y-2">
           {(diningTablesAll ?? []).length === 0 && (
@@ -507,6 +558,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           <Plus size={14} /> စားပွဲ အသစ်ထည့်မည်
         </button>
       </Section>
+      )}
 
       <Modal open={isTableModalOpen} onClose={() => { setIsTableModalOpen(false); setEditingTable(null); }}>
         <div className="space-y-4">
@@ -596,31 +648,6 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
             style={{ background: (settings.barcodeEnabled ?? true) ? 'var(--ink)' : 'var(--line-strong)' }}>
             <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${(settings.barcodeEnabled ?? true) ? 'left-6' : 'left-1'}`} />
           </button>
-        </div>
-      </Section>
-
-      {/* 4. Google Sheets Sync */}
-      <Section icon={<Cloud size={18} />} title="Google Sheets Sync">
-        <Field label="Apps Script Web App URL">
-          <input className={`${inp} font-mono text-xs`} value={settings.syncUrl}
-            onChange={e => handleChange({ syncUrl: e.target.value })}
-            placeholder="https://script.google.com/macros/s/..." />
-        </Field>
-        <div className="space-y-2">
-          {[
-            'script.google.com တွင် Project အသစ်ဖန်တီးပါ',
-            'documentation/script.gs မှ code ကူးထည့်ပြီး Deploy → Web App လုပ်ပါ',
-            'Execute as: Me  ·  Who has access: Anyone ဖြင့် Deploy လုပ်ပါ',
-            'Web App URL ကို ဤနေရာတွင် ထည့်ပါ',
-          ].map((step, i) => (
-            <div key={i} className="flex gap-3 text-xs text-[#2C2420]/60">
-              <span className="w-5 h-5 rounded-full bg-[#2C2420]/10 flex items-center justify-center font-black text-[9px] shrink-0 mt-0.5">{i + 1}</span>
-              <span>{step}</span>
-            </div>
-          ))}
-        </div>
-        <div className="bg-amber-50 border border-amber-100 rounded-2xl p-4 text-xs text-amber-700 font-bold">
-          💡 ဆိုင်တစ်ဆိုင်ကို Sheet File တစ်ခု + GAS Script တစ်ခု — data ရောနှောမည်မဟုတ်ပါ
         </div>
       </Section>
 

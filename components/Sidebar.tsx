@@ -5,15 +5,13 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, ShoppingCart, Package, BarChart3,
-  Settings, RefreshCw, Database, Users, DollarSign,
-  LogOut, AlertCircle, X, BookOpen, RotateCcw, FileText,
+  Settings, Database, Users, DollarSign,
+  LogOut, X, BookOpen, RotateCcw, FileText,
   Truck, Wallet, Hammer,
 } from 'lucide-react';
-import { useSync } from '@/hooks/use-sync';
 import { useAuth } from '@/hooks/use-auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/lib/db';
-import { formatDistanceToNow } from 'date-fns';
 import Image from 'next/image';
 
 const NAV = [
@@ -65,7 +63,6 @@ const NAV = [
 
 export function Sidebar({ onClose }: { onClose?: () => void }) {
   const pathname = usePathname();
-  const { sync, isSyncing, lastSync, syncError } = useSync();
   const { session, logout } = useAuth();
   const isAdmin = session?.role === 'admin';
   const userRecord = useLiveQuery(
@@ -185,26 +182,6 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </button>
           </div>
         )}
-
-        {/* Sync */}
-        <div className="px-2 py-2.5 rounded-xl space-y-1.5"
-          style={{ background: 'rgba(197,162,74,0.04)', border: '1px solid rgba(197,162,74,0.1)' }}>
-          <div className="flex items-center justify-between">
-            <span className="text-[7px] uppercase tracking-[0.15em] font-black"
-              style={{ color: 'rgba(197,162,74,0.38)' }}>Cloud Sync</span>
-            {syncError && <AlertCircle size={9} className="text-red-400" />}
-          </div>
-          <div className="text-[8px] font-mono" style={{ color: 'rgba(242,237,216,0.28)' }}>
-            {lastSync ? `${formatDistanceToNow(lastSync)} ago` : 'Not synced yet'}
-          </div>
-          {syncError && <div className="text-[8px] text-red-400 truncate">{syncError}</div>}
-          <button onClick={sync} disabled={isSyncing}
-            className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[8px] font-black uppercase tracking-widest disabled:opacity-40 transition-colors"
-            style={{ background: 'var(--gold-dim)', border: '1px solid var(--gold-border)', color: 'var(--gold-light)' }}>
-            <RefreshCw size={9} className={isSyncing ? 'animate-spin' : ''} />
-            {isSyncing ? 'Syncing...' : 'Sync'}
-          </button>
-        </div>
       </div>
     </aside>
   );

@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { db, type Supplier, type PurchaseOrder } from '@/lib/db';
 import { roundQty } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Search, Edit2, Trash2, X, Phone, MapPin, FileText, ShoppingBag, ChevronDown, ChevronUp, Check } from 'lucide-react';
 import { format } from 'date-fns';
@@ -71,6 +72,9 @@ function SupplierModal({ supplier, onClose }: { supplier?: Supplier; onClose: ()
 function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () => void }) {
   const { session } = useAuth();
   const products = useLiveQuery(() => db.products.toArray());
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const modules = settings?.modules ?? DEFAULT_MODULES;
+  const [levelSel, setLevelSel] = useState<Record<string, number>>({});
   const [items, setItems] = useState<{ productId: string; productName: string; qty: number; costPerUnit: number }[]>([]);
   const [search, setSearch] = useState('');
   const [paid, setPaid] = useState('');
@@ -171,7 +175,13 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
         {/* Items list */}
         {items.length > 0 && (
           <div className="space-y-2 mb-4">
-            {items.map((item, idx) => (
+            {items.map((item, idx) => {
+              const prod = (products || []).find(p => p.id === item.productId);
+              const levels = modules.units ? (prod?.unitLevels ?? []) : [];
+              const selFactor = levelSel[item.productId] ?? 1;
+              const factor = levels.some(l => l.factor === selFactor) ? selFactor : 1;
+              const enteredQty = factor > 1 ? roundQty(item.qty / factor) : item.qty;
+              return (
               <div key={item.productId} className="rounded-xl p-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{item.productName}</span>
@@ -180,10 +190,23 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
                 <div className="flex gap-2">
                   <div className="flex-1">
                     <label className="text-[8px] uppercase font-black opacity-40">အရေအတွက်</label>
-                    <input type="number" min="0.001" step="0.001" value={item.qty}
-                      onChange={e => setItems(prev => prev.map((i, n) => n === idx ? { ...i, qty: roundQty(parseFloat(e.target.value)) || 1 } : i))}
+                    <input type="number" min={modules.units ? '0.001' : '1'} step={modules.units ? '0.001' : '1'} value={enteredQty}
+                      onChange={e => {
+                        const entered = modules.units ? roundQty(parseFloat(e.target.value)) || 0 : parseInt(e.target.value) || 0;
+                        const baseQty = roundQty(entered * factor) || 1;
+                        setItems(prev => prev.map((i, n) => n === idx ? { ...i, qty: baseQty } : i));
+                      }}
                       className="w-full rounded-lg p-2 text-sm font-mono font-black focus:outline-none mt-0.5"
                       style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    {modules.units && levels.length > 1 && (
+                      <select value={String(factor)} onChange={e => setLevelSel(prev => ({ ...prev, [item.productId]: parseInt(e.target.value, 10) || 1 }))}
+                        className="w-full rounded-lg p-2 text-xs font-bold focus:outline-none mt-1"
+                        style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
+                        {levels.map(lv => (
+                          <option key={lv.factor} value={String(lv.factor)}>{lv.name}</option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                   <div className="flex-1">
                     <label className="text-[8px] uppercase font-black opacity-40">ဝယ်ဈေး (Ks)</label>
@@ -199,7 +222,8 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

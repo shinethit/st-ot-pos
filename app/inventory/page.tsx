@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
-import { db, type Product, type RecipeLine, type ModifierGroup } from '@/lib/db';
+import { db, type Product, type RecipeLine, type ModifierGroup, type UnitLevel } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
-import { roundQty, formatQty } from '@/lib/stock';
+import { roundQty, formatQty, formatLevels } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { Plus, Search, Edit2, Trash2, AlertCircle, X, TrendingUp, AlertTriangle, Camera, ImagePlus, SlidersHorizontal, MinusCircle } from 'lucide-react';
 import { format, differenceInDays, isPast, isValid } from 'date-fns';
 
@@ -82,14 +83,19 @@ function PhotoCapture({ value, onChange }: { value?: string; onChange: (v: strin
 }
 
 // ── Stock Adjustment Modal ───────────────────────────────────
-function AdjustModal({ product, onClose }: { product: Product; onClose: () => void }) {
+function AdjustModal({ product, onClose, unitsOn }: { product: Product; onClose: () => void; unitsOn?: boolean }) {
   const [mode, setMode] = useState<'add' | 'remove'>('remove');
   const [qty, setQty] = useState('');
+  const [adjFactor, setAdjFactor] = useState(1);
   const [reason, setReason] = useState('');
   const REASONS = ['ပျက်စီး/သက်တမ်းကုန်', 'ဆုံးရှုံး/ပျောက်ဆုံး', 'ကိုယ်တိုင်သုံး', 'မှတ်တမ်းပြင်ဆင်', 'အခြား'];
 
   const handleSubmit = async () => {
-    const n = roundQty(parseFloat(qty)) || 0;
+    // Entry in any level (§4.4): the entered qty is multiplied by the
+    // chosen level's factor; stored stock stays in base units. Units
+    // OFF forces integer parsing and factor 1.
+    const entered = unitsOn ? roundQty(parseFloat(qty)) || 0 : parseInt(qty) || 0;
+    const n = unitsOn ? roundQty(entered * adjFactor) : entered;
     if (n <= 0) return;
     const delta = mode === 'add' ? n : -n;
     const newStock = Math.max(0, roundQty(product.stock + delta));
@@ -107,7 +113,7 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
           <button onClick={onClose} className="p-1.5 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}><X size={18} /></button>
         </div>
         <div className="p-3 rounded-xl mb-4 text-sm font-bold" style={{ background: 'var(--card2)', color: 'var(--ink)' }}>
-          {product.name} — လက်ကျန်: <span className="font-mono font-black" style={{ color: 'var(--gold)' }}>{formatQty(product.stock)}</span>
+          {product.name} — လက်ကျန်: <span className="font-mono font-black" style={{ color: 'var(--gold)' }}>{unitsOn ? formatLevels(product.stock, product.unitLevels, product.unit, false) : formatQty(product.stock)}</span>
         </div>
         <div className="flex gap-2 mb-4">
           {(['remove', 'add'] as const).map(m => (
@@ -123,10 +129,27 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
         <div className="space-y-3">
           <div>
             <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အရေအတွက်</label>
-            <input type="number" min="0.001" step="0.001" value={qty} onChange={e => setQty(e.target.value)} autoFocus
+            <input type="number" min={unitsOn ? '0.001' : '1'} step={unitsOn ? '0.001' : '1'} value={qty} onChange={e => setQty(e.target.value)} autoFocus
               className="w-full rounded-xl p-3 font-mono font-black text-xl focus:outline-none"
               style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
           </div>
+          {unitsOn && product.unitLevels && product.unitLevels.length > 1 && (
+            <div>
+              <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ယူနစ်</label>
+              <select value={String(adjFactor)} onChange={e => setAdjFactor(parseInt(e.target.value, 10) || 1)}
+                className="w-full rounded-xl p-3 text-xs font-bold focus:outline-none"
+                style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
+                {product.unitLevels.map(lv => (
+                  <option key={lv.factor} value={String(lv.factor)}>{lv.name} (= {lv.factor} {product.unit})</option>
+                ))}
+              </select>
+              {adjFactor > 1 && (
+                <div className="text-[10px] font-bold mt-1" style={{ color: 'var(--gold)' }}>
+                  {qty || '0'} {product.unitLevels.find(lv => lv.factor === adjFactor)?.name} = {roundQty((parseFloat(qty) || 0) * adjFactor)} {product.unit}
+                </div>
+              )}
+            </div>
+          )}
           <div>
             <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း</label>
             <div className="flex flex-wrap gap-1.5 mb-2">
@@ -213,6 +236,13 @@ export default function InventoryPage() {
   const [fBasePerSellUnit, setFBasePerSellUnit] = useState('');
   const [fLabourRate, setFLabourRate] = useState('');
 
+  // Packaging levels (v2.3 §4): larger levels only; the base level is
+  // derived from fUnit (factor 1). Stored on the product as
+  // unitLevels, largest first. Values round-trip while Units is OFF.
+  const [fUseLevels, setFUseLevels] = useState(false);
+  const [fLevels, setFLevels] = useState<{ name: string; factor: string }[]>([]);
+  const [fEntryFactor, setFEntryFactor] = useState(1);
+
   const allProducts = useLiveQuery(() => db.products.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
   const globalMarkup = settings?.globalMarkupPct ?? 30;
@@ -225,6 +255,10 @@ export default function InventoryPage() {
     }
     return 'SKU-' + String(max + 1).padStart(4, '0');
   };
+
+  // Module toggles (v2.3): the settings row is read live, as
+  // the page already does for barcodeEnabled/globalMarkup.
+  const modules = settings?.modules ?? DEFAULT_MODULES;
 
   const filteredProducts = React.useMemo(() => {
     const products = allProducts || [];
@@ -261,11 +295,16 @@ export default function InventoryPage() {
       setFSellUnit(product.sellUnit ?? '');
       setFBasePerSellUnit(product.basePerSellUnit != null ? String(product.basePerSellUnit) : '');
       setFLabourRate(product.labourRatePerSqFt != null ? String(product.labourRatePerSqFt) : '');
+      // Levels: larger levels only; the base level derives from unit.
+      setFUseLevels(!!(product.unitLevels && product.unitLevels.length > 1));
+      setFLevels((product.unitLevels ?? []).slice(0, -1).map(l => ({ name: l.name, factor: String(l.factor) })));
+      setFEntryFactor(1);
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
       setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(nextSku()); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
       setFHasRecipe(false); setFRecipe([]); setFModifierGroups([]); setFAllowDecimal(false); setFSellUnit(''); setFBasePerSellUnit(''); setFLabourRate('');
+      setFUseLevels(false); setFLevels([]); setFEntryFactor(1);
     }
     setIsModalOpen(true);
   };
@@ -291,6 +330,22 @@ export default function InventoryPage() {
   const price = parseFloat(fPrice) || 0;
   const priceWarn = price > 0 && cost > 0 && price <= cost;
   const priceUnset = price === 0 && fCost !== '';
+
+  // Entry in any level (§4.4): the stock field may be entered in a
+  // packaging level; the stored value is always base units. The
+  // preview list is display-safe (invalid rows dropped); the save
+  // path validates strictly inside handleSubmit.
+  const entryLevels = (() => {
+    if (!modules.units || !fUseLevels) return undefined;
+    const rows = fLevels
+      .map(l => ({ name: l.name.trim(), factor: parseInt(l.factor, 10) }))
+      .filter(l => l.name !== '' && Number.isInteger(l.factor) && l.factor > 1);
+    if (rows.length === 0) return undefined;
+    rows.sort((a, b) => b.factor - a.factor);
+    return [...rows, { name: fUnit.trim() || 'ခု', factor: 1 }];
+  })();
+  const entryFactor = modules.units && fUseLevels && entryLevels?.some(lv => lv.factor === fEntryFactor) ? fEntryFactor : 1;
+  const enteredStockBase = roundQty((parseFloat(fStock) || 0) * entryFactor);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,12 +388,48 @@ export default function InventoryPage() {
     if (sellUnit !== '' && !(parseFloat(factorText) > 0)) { alert('ရောင်းယူနစ် ရှိလျှင် basePerSellUnit (0 ထက်ကြီးသော) လိုအပ်သည်။'); return; }
     if (sellUnit === '' && factorText !== '') { alert('basePerSellUnit ရှိလျှင် ရောင်းယူနစ် လိုအပ်သည်။'); return; }
     if (fIsService && fLabourRate.trim() !== '' && !(parseFloat(fLabourRate) > 0)) { alert('Labour rate (တစ်စတုရန်းပေဈေး) မှာ 0 ထက်ကြီးရမည်။'); return; }
+    // Packaging levels (§4.2): validated only while the editor is
+    // visible (Units ON). Hidden stored values can never block a save.
+    let cleanLevels: UnitLevel[] = [];
+    if (modules.units && fUseLevels) {
+      const rows: UnitLevel[] = [];
+      for (const l of fLevels) {
+        const name = l.name.trim();
+        if (name === '') { alert('Level အမည်တိုင်း ဖြည့်ပါ။'); return; }
+        if (!/^\d+$/.test(l.factor.trim())) { alert('Level factor တိုင်းမှာ ကိန်းပြည့် (အပေါင်း) ဖြစ်ရမည်: ' + name); return; }
+        const factor = parseInt(l.factor.trim(), 10);
+        if (!(factor > 1)) { alert('Level factor မှာ 1 ထက် ကြီးရမည်: ' + name); return; }
+        rows.push({ name, factor });
+      }
+      const names = new Set<string>();
+      for (const r of rows) {
+        if (names.has(r.name)) { alert('Level အမည် ထပ်နေသည်: ' + r.name); return; }
+        names.add(r.name);
+      }
+      if (rows.length > 2) { alert('Level အများဆုံး 2 ခု (အခြေခံယူနစ် အပါအဝင် 3 ခု) သာ ထည့်နိုင်သည်။'); return; }
+      rows.sort((a, b) => b.factor - a.factor);
+      const baseName = fUnit.trim();
+      if (!baseName) { alert('အခြေခံယူနစ် (Unit) ဖြည့်ပါ။'); return; }
+      const full: UnitLevel[] = [...rows, { name: baseName, factor: 1 }];
+      for (let i = 0; i < full.length - 1; i++) {
+        if (full[i].factor <= full[i + 1].factor) { alert('Level factor များ ကြီးစဉ်ငယ် ဖြစ်ရမည်။'); return; }
+        if (full[i].factor % full[i + 1].factor !== 0) { alert('Level factor တိုင်းမှာ နောက်တစ်ခုကို အတိအကျ စားနိုင်ရမည်: ' + full[i].name); return; }
+      }
+      cleanLevels = full;
+      // Level entry (§4.7): when decimal selling is OFF, the entered
+      // number itself must be whole — checked here, before the
+      // factor multiply in enteredStockBase, so a fractional entry
+      // can never be multiplied into base units for a non-decimal
+      // product. Same alert + return pattern as the checks above.
+      const enteredRaw = parseFloat(fStock);
+      if (!fAllowDecimal && Number.isFinite(enteredRaw) && !Number.isInteger(enteredRaw)) { alert('Level အရေအတွက်မှာ ကိန်းပြည့် ဖြစ်ရမည်။'); return; }
+    }
     const batchOn = !fHasRecipe && !fAllowDecimal && fBatchEnabled;
     const data: Omit<Product, 'id'> = {
       name: fName.trim(), barcode: fBarcode.trim(),
       price: parseFloat(fPrice) || 0, cost: parseFloat(fCost) || 0,
       lastPurchasePrice: parseFloat(fCost) || 0,
-      stock: roundQty(parseFloat(fStock)) || 0, unit: fUnit.trim(), category: fCategory.trim(),
+      stock: enteredStockBase || 0, unit: fUnit.trim(), category: fCategory.trim(),
       markupPct: fMarkup !== '' ? parseFloat(fMarkup) : undefined,
       expiryDate: fExpiry ? new Date(fExpiry).getTime() : undefined,
       imageBase64: fImage,
@@ -354,6 +445,11 @@ export default function InventoryPage() {
       sellUnit: sellUnit || undefined,
       basePerSellUnit: sellUnit !== '' ? parseFloat(factorText) : undefined,
       labourRatePerSqFt: fIsService && !fHasRecipe && fLabourRate.trim() !== '' ? parseFloat(fLabourRate) : undefined,
+      // Levels round-trip (§3.3.1): while Units is OFF, keep the
+      // stored list untouched (cleanLevels is only built when ON).
+      unitLevels: modules.units
+        ? (fUseLevels && cleanLevels.length > 1 ? cleanLevels : undefined)
+        : editingProduct?.unitLevels,
       updatedAt: Date.now(),
     };
     if (editingProduct?.id) await db.products.update(editingProduct.id, data);
@@ -386,7 +482,7 @@ export default function InventoryPage() {
       </div>
 
       {/* Alerts */}
-      {expiryAlerts.length > 0 && (
+      {modules.expiry && expiryAlerts.length > 0 && (
         <div className="p-4 rounded-2xl border border-red-200 bg-red-50 space-y-1">
           <div className="flex items-center gap-2 mb-2">
             <AlertCircle size={16} className="text-red-600 shrink-0" />
@@ -444,7 +540,7 @@ export default function InventoryPage() {
                 const unpriced = product.price === 0;
                 const markup = product.cost > 0 && product.price > 0 ? Math.round(((product.price - product.cost) / product.cost) * 100) : null;
                 const expiryDays = product.expiryDate ? differenceInDays(new Date(product.expiryDate), new Date()) : null;
-                const expired = expiryDays !== null && expiryDays < 0;
+                const expired = modules.expiry && expiryDays !== null && expiryDays < 0;
                 return (
                   <tr key={product.id} className="border-b group"
                     style={{ borderColor: 'var(--line)', background: expired ? 'rgba(239,68,68,0.04)' : '' }}
@@ -480,11 +576,11 @@ export default function InventoryPage() {
                     <td className="px-4 py-3 text-right">
                       {markup !== null && <span className={`text-[9px] font-black px-2 py-1 rounded-full ${markup < 0 ? 'bg-red-50 text-red-600' : markup < 10 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-700'}`}>{markup > 0 ? '+' : ''}{markup}%</span>}
                     </td>
-                    <td className="px-4 py-3 text-right"><ExpiryBadge ts={product.expiryDate} /></td>
+                    <td className="px-4 py-3 text-right">{modules.expiry && <ExpiryBadge ts={product.expiryDate} />}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <span className={`font-mono font-black text-base ${product.stock === 0 ? 'text-gray-400' : product.stock < 10 ? 'text-red-500' : ''}`}
-                          style={product.stock >= 10 ? { color: 'var(--gold)' } : {}}>{product.recipe && product.recipe.length > 0 ? '—' : formatQty(product.stock) + ' ' + product.unit}</span>
+                          style={product.stock >= 10 ? { color: 'var(--gold)' } : {}}>{product.recipe && product.recipe.length > 0 ? '—' : (modules.units ? formatLevels(product.stock, product.unitLevels, product.unit) : formatQty(product.stock) + ' ' + product.unit)}</span>
                         {!(product.recipe && product.recipe.length > 0) && product.stock < 10 && <AlertCircle size={12} className="text-red-400 animate-pulse" />}
                       </div>
                     </td>
@@ -541,6 +637,7 @@ export default function InventoryPage() {
                 </div>
 
                 {/* Service toggle */}
+                {modules.service && (
                 <div className="col-span-2">
                   <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
                     <div>
@@ -564,9 +661,10 @@ export default function InventoryPage() {
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Batch / Package */}
-                {!fIsService && !fHasRecipe && !fAllowDecimal && (
+                {modules.units && !fIsService && !fHasRecipe && !fAllowDecimal && (
                 <div className="rounded-xl p-3 border" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
                   <div className="flex items-center justify-between mb-2">
                     <div>
@@ -615,6 +713,7 @@ export default function InventoryPage() {
                   )}
                 </div>
                 )}
+                {modules.recipe && (
                 <div className="col-span-2 rounded-xl p-3 border" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
                   <div className="flex items-center justify-between mb-2">
                     <div>
@@ -660,6 +759,7 @@ export default function InventoryPage() {
                     </div>
                   )}
                 </div>
+                )}
                 {(settings?.barcodeEnabled ?? true) && (
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဘားကုဒ်</label>
@@ -691,19 +791,38 @@ export default function InventoryPage() {
                 {!fIsService && (
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>လက်ကျန်</label>
-                  <input type="number" step="0.001" value={fStock} onChange={e => setFStock(e.target.value)} required={!fIsService}
-                    className="w-full rounded-xl p-3 font-mono font-black focus:outline-none"
-                    style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  <div className="flex gap-2">
+                    <input type="number" step={modules.units && fAllowDecimal ? '0.001' : '1'} value={fStock} onChange={e => setFStock(e.target.value)} required={!fIsService}
+                      className="flex-1 rounded-xl p-3 font-mono font-black focus:outline-none"
+                      style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    {modules.units && fUseLevels && entryLevels && entryLevels.length > 1 && (
+                      <select value={String(entryFactor)} onChange={e => setFEntryFactor(parseInt(e.target.value, 10) || 1)}
+                        className="rounded-xl p-3 text-xs font-bold focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
+                        {entryLevels.map(lv => (
+                          <option key={lv.factor} value={String(lv.factor)}>{lv.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  {modules.units && fUseLevels && entryLevels && entryLevels.length > 1 && entryFactor > 1 && (
+                    <div className="text-[10px] font-bold mt-1" style={{ color: 'var(--gold)' }}>
+                      {fStock || '0'} {entryLevels.find(lv => lv.factor === entryFactor)?.name} = {enteredStockBase} {fUnit || 'ခု'}
+                    </div>
+                  )}
                 </div>
                 )}
+                {modules.expiry && (
                 <div className="col-span-2">
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>သက်တမ်းကုန်မည့်ရက်</label>
                   <input type="date" value={fExpiry} onChange={e => setFExpiry(e.target.value)}
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
+                )}
               </div>
 
+              {modules.recipe && (
               <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
                 <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.8 }}>Modifier Groups — အရွယ် / အချို / Topping</div>
                 {fModifierGroups.map((group, gi) => (
@@ -741,6 +860,7 @@ export default function InventoryPage() {
                   className="px-3 py-2 rounded-lg text-[10px] font-black border"
                   style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>+ Modifier Group ထည့်မည်</button>
               </div>
+              )}
 
               {/* Pricing */}
               <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
@@ -779,6 +899,68 @@ export default function InventoryPage() {
                 </div>
               </div>
 
+              {modules.units && (
+              <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>အဆင့်ဆင့် ယူနစ် (Packaging levels)</div>
+                    <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                      လက်ကျန်ကို အကြီးဆုံး ယူနစ်မှ စပြီး ပြမည် — ဥပမာ 59 ခု = 4 ဒါဇင် + 11 ခု
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setFUseLevels(v => !v)}
+                    className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                    style={{ background: fUseLevels ? 'var(--gold)' : 'var(--line-strong)' }}>
+                    <span className="absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all" style={fUseLevels ? { left: 24 } : { left: 4 }} />
+                  </button>
+                </div>
+                {fUseLevels && (
+                  <div className="space-y-2">
+                    {fLevels.map((lv, idx) => (
+                      <div key={idx} className="flex gap-2 items-center">
+                        <input value={lv.name} onChange={e => setFLevels(prev => prev.map((r, n) => n === idx ? { ...r, name: e.target.value } : r))}
+                          placeholder="အမည် (ဥပမာ ဒါဇင်)"
+                          className="flex-1 rounded-lg p-2 text-xs focus:outline-none"
+                          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                        <input type="number" min="2" step="1" value={lv.factor} onChange={e => setFLevels(prev => prev.map((r, n) => n === idx ? { ...r, factor: e.target.value } : r))}
+                          placeholder="Factor"
+                          className="w-24 rounded-lg p-2 font-mono text-xs focus:outline-none"
+                          style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                        <span className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>= {lv.factor || '?'} {fUnit || 'ခု'}</span>
+                        <button type="button" onClick={() => setFLevels(prev => prev.filter((_, n) => n !== idx))} className="p-1.5 text-red-400"><X size={13} /></button>
+                      </div>
+                    ))}
+                    <div className="flex gap-2 items-center text-[10px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                      <span>အခြေခံယူနစ်: {fUnit || 'ခု'} = 1</span>
+                    </div>
+                    {fLevels.length < 2 && (
+                      <div className="flex gap-2 flex-wrap">
+                        <button type="button" onClick={() => setFLevels(prev => [...prev, { name: '', factor: '' }])}
+                          className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                          style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>+ Level ထည့်မည်</button>
+                        <button type="button" onClick={() => setFLevels(prev => [...prev, { name: 'ဒါဇင်', factor: '12' }])}
+                          className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                          style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ဒါဇင် 12</button>
+                        <button type="button" onClick={() => setFLevels(prev => [...prev, { name: 'ကတ်', factor: '10' }])}
+                          className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                          style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ကတ် 10</button>
+                        {fBatchEnabled && fBatchUnit && fBatchSize && (
+                          <button type="button" onClick={() => setFLevels(prev => [...prev, { name: fBatchUnit, factor: fBatchSize }])}
+                            className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                            style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>Batch ကို Level အဖြစ် ထည့်မည်</button>
+                        )}
+                      </div>
+                    )}
+                    {entryLevels && entryLevels.length > 0 && (
+                      <div className="rounded-lg px-3 py-2 text-[10px] font-bold" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
+                        လက်ကျန်: {formatLevels(parseFloat(fStock) || 0, entryLevels, fUnit || 'ခု')}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              )}
+              {modules.units && (
               <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
                 <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.8 }}>ချိန်ရောင်း / တိုင်းရောင်း</div>
                 <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
@@ -808,10 +990,11 @@ export default function InventoryPage() {
                 </div>
                 {fSellUnit.trim() !== '' && (parseFloat(fBasePerSellUnit) || 0) > 0 && (
                   <div className="rounded-lg px-3 py-2 text-[10px] font-bold" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
-                    1 {fSellUnit} = {fBasePerSellUnit} {fUnit || 'ခု'} · လက်ကျန် {formatQty(parseFloat(fStock) || 0)} {fUnit || 'ခု'} = {formatQty((parseFloat(fStock) || 0) / parseFloat(fBasePerSellUnit))} {fSellUnit}
+                    1 {fSellUnit} = {fBasePerSellUnit} {fUnit || 'ခု'} · လက်ကျန် {formatQty(parseFloat(fStock) || 0)} {fUnit || 'ခု'} = {formatQty((parseFloat(fStock) || 0) / parseFloat(fBasePerSellUnit))} {fSellUnit}{entryLevels && entryLevels.length > 0 ? ' · ' + formatLevels(parseFloat(fStock) || 0, entryLevels, fUnit || 'ခု') : ''}
                   </div>
                 )}
               </div>
+              )}
 
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={closeModal} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border"
@@ -827,7 +1010,7 @@ export default function InventoryPage() {
       )}
 
       {/* Stock Adjustment Modal */}
-      {adjustProduct && <AdjustModal product={adjustProduct} onClose={() => setAdjustProduct(null)} />}
+      {adjustProduct && <AdjustModal product={adjustProduct} unitsOn={modules.units} onClose={() => setAdjustProduct(null)} />}
     </div>
   );
 }

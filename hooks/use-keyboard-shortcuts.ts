@@ -13,15 +13,13 @@ export const SHORTCUTS = [
   { key: 'F7', label: 'Return/Refund', path: '/returns' },
   { key: 'F8', label: 'ဆက်တင်', path: '/settings' },
   { key: 'Ctrl+D', label: 'Dark Mode', path: null },
-  { key: 'Ctrl+S', label: 'Sync', path: null },
 ];
 
 interface Options {
-  sync?: () => void;
   toggleDark?: () => void;
 }
 
-export function useKeyboardShortcuts({ sync, toggleDark }: Options = {}) {
+export function useKeyboardShortcuts({ toggleDark }: Options = {}) {
   const router = useRouter();
 
   useEffect(() => {
@@ -37,12 +35,7 @@ export function useKeyboardShortcuts({ sync, toggleDark }: Options = {}) {
         return;
       }
 
-      // Ctrl+S → sync
-      if (e.ctrlKey && e.key === 's') {
-        e.preventDefault();
-        sync?.();
-        return;
-      }
+      // Ctrl+S sync was removed with Google Sheets Sync (v2.3).
 
       // F1–F8 → navigate
       const shortcut = SHORTCUTS.find(s => s.key === e.key && s.path);
@@ -54,5 +47,5 @@ export function useKeyboardShortcuts({ sync, toggleDark }: Options = {}) {
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [router, sync, toggleDark]);
+  }, [router, toggleDark]);
 }

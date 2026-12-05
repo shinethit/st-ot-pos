@@ -168,29 +168,30 @@ html.dark .sticky { background-color: var(--bg) !important; border-color: var(--
   font-weight: 900;
   text-transform: uppercase;
   letter-spacing: 0.15em;
-  color: rgba(197,162,74,0.38);
+  color: rgba(197,162,74,0.62);
   padding: 14px 14px 4px;
 }
 .sidebar-nav-item {
   display: flex; align-items: center; gap: 10px;
   padding: 9px 12px; border-radius: 10px;
   font-size: 13px; font-weight: 700;
-  color: rgba(242,237,216,0.5);
+  color: rgba(242,237,216,0.8);
   transition: all 0.15s ease;
   text-decoration: none; cursor: pointer;
-  border: 1px solid transparent;
+  background: rgba(242,237,216,0.06);
+  border: 1px solid rgba(197,162,74,0.18);
 }
 .sidebar-nav-item:hover {
-  background: rgba(197,162,74,0.08);
+  background: rgba(197,162,74,0.16);
   color: var(--gold-light);
-  border-color: rgba(197,162,74,0.12);
+  border-color: rgba(197,162,74,0.35);
 }
 .sidebar-nav-item.active {
   background: linear-gradient(135deg, rgba(197,162,74,0.18), rgba(107,63,160,0.1));
   color: var(--gold-light);
   border-color: var(--gold-border);
 }
-.sidebar-nav-item .nav-icon { color: rgba(242,237,216,0.28); transition: color 0.15s; }
+.sidebar-nav-item .nav-icon { color: rgba(242,237,216,0.6); transition: color 0.15s; }
 .sidebar-nav-item:hover .nav-icon { color: var(--gold); }
 .sidebar-nav-item.active .nav-icon { color: var(--gold); }
 .sidebar-nav-item.active .kbd {

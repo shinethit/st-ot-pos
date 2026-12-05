@@ -1,11 +1,15 @@
 {
-  "version": "2.2",
-  "buildNumber": 3,
+  "version": "2.3",
+  "buildNumber": 4,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "Dashboard ကို ပြန်ပြင်ထားပါတယ် — ရောင်းငွေ၊ ကြိမ်ရေ၊ Inventory တန်ဖိုးနဲ့ ဝယ်သူကို တစ်ကတ်တည်း တစ်တန်းတည်း ပြထားပြီး၊ သတိပေးချက်အားလုံးကို တစ်နေရာတည်း စုထားပါတယ်။"
+    "Module များ ထည့်ထားပါတယ် — Service၊ အဆင့်ဆင့် ယူနစ်၊ Recipe၊ စားပွဲ၊ သက်တမ်းကုန် Module တွေကို Settings မှာ ဖွင့်/ပိတ်နိုင်ပြီး၊ ဆိုင်ဟောင်းတွေမှာ ဒေတာအရ အလိုအလျောက် ဖွင့်ပေးထားပါတယ်။ ပိတ်ထားလည်း Data မပျက်ပါ။",
+    "အဆင့်ဆင့် ယူနစ် (ဒါဇင်/ကတ်) ထည့်နိုင်ပါပြီ — လက်ကျန်ကို အကြီးဆုံး ယူနစ်မှ စပြီး ပြထားပြီး၊ ဘယ် Level နဲ့မဆို အရေအတွက် ထည့်နိုင်ပါတယ်။",
+    "Google Sheets Sync ကို ဖြုတ်လိုက်ပါပြီ — အသုံးမပြုတော့ပါ။"
   ],
   "changesEn": [
-    "The dashboard was redesigned: revenue, sales count, inventory value and customers now share one stat strip, and all alerts are gathered into a single panel."
+    "Shop modules were added: Service, Units, Recipe, Tables and Expiry can be switched on or off in Settings; existing shops had them auto-enabled from their data. Switching one off never deletes data.",
+    "Packaging levels (dozen / card) can now be set: stock shows largest-first with the remainder, and quantities can be entered in any level.",
+    "Google Sheets Sync was removed, as it is no longer used."
   ]
 }

@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { db, type Sale, type SaleItem, type Product } from '@/lib/db';
 import { roundQty, formatQty, expandDeductions } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
 import { RotateCcw, Search, X, AlertTriangle, CheckCircle, Trash2 } from 'lucide-react';
@@ -24,6 +25,9 @@ export default function ReturnsPage() {
   const [refundAmount, setRefundAmount] = useState(0);
 
   const allProducts = useLiveQuery(() => db.products.toArray());
+
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const modules = settings?.modules ?? DEFAULT_MODULES;
 
   // Line identity (v2.1 §C.2): plain lines keep lineKey == productId,
   // so pre-2.1 records stay valid; modified lines use the stored lineKey.
@@ -79,7 +83,7 @@ export default function ReturnsPage() {
     const original = selectedSale?.items.find(i => lineKeyOf(i) === lineKey);
     const already = (selectedSale?.returnedItems ?? {})[lineKey] || 0;
     const remaining = Math.max(0, (original?.quantity || 0) - already);
-    const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, roundQty(qty))) };
+    const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, modules.units ? roundQty(qty) : Math.floor(qty))) };
     setReturnItems(next);
     setRefundAmount(calcRefund(next));
   };
@@ -275,7 +279,7 @@ export default function ReturnsPage() {
                     const already = (selectedSale.returnedItems ?? {})[key] || 0;
                     const remaining = Math.max(0, item.quantity - already);
                     const product = allProducts?.find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
-                    const isDecimalLine = !item.isBatch && !item.area && !!product?.allowDecimal;
+                    const isDecimalLine = modules.units && !item.isBatch && !item.area && !!product?.allowDecimal;
                     const step = isDecimalLine ? 0.5 : 1;
                     return (
                     <div key={key} className="flex items-center justify-between gap-3">

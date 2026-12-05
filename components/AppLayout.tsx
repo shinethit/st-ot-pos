@@ -2,13 +2,13 @@
 
 import React, { useState, useEffect } from 'react';
 import { migrateLegacyDatabase } from '@/lib/migrate-db';
+import { ensureModulesInitialized } from '@/lib/modules';
 import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { useAuth, AuthProvider } from '@/hooks/use-auth';
 import LoginScreen from './LoginScreen';
 import { useDarkMode } from '@/hooks/use-dark-mode';
 import { useKeyboardShortcuts, SHORTCUTS } from '@/hooks/use-keyboard-shortcuts';
-import { useSync } from '@/hooks/use-sync';
 import { useLiveQuery } from 'dexie-react-hooks';
 import dynamic from 'next/dynamic';
 const PWAManifest = dynamic(() => import('@/components/PWAManifest'), { ssr: false });
@@ -57,7 +57,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const { isDark, toggle: toggleDark } = useDarkMode();
-  const { sync } = useSync();
   const pathname = usePathname();
 
   // ── Route → Permission map ────────────────────────────────
@@ -85,7 +84,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   const requiredPerm = ROUTE_PERMS[pathname ?? ''];
   const hasAccess = !requiredPerm || isAdmin || sessionPerms.includes(requiredPerm);
 
-  useKeyboardShortcuts({ sync: () => sync(), toggleDark });
+  useKeyboardShortcuts({ toggleDark });
 
   if (isLoading) {
     return (
@@ -200,7 +199,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [dbReady, setDbReady] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    migrateLegacyDatabase().then(() => { if (!cancelled) setDbReady(true); });
+    (async () => {
+      try {
+        await migrateLegacyDatabase();
+      } catch (err) {
+        console.warn('Migration failed:', err);
+      }
+      // One-time module auto-detection for existing shops. Runs at
+      // the same gate as the migration, before first render, and
+      // never throws: on failure the shop boots Core-only and the
+      // detection retries on the next launch.
+      await ensureModulesInitialized();
+      if (!cancelled) setDbReady(true);
+    })();
     return () => { cancelled = true; };
   }, []);
   if (!dbReady) {

@@ -3,7 +3,7 @@
 // conversion, so the three paths cannot drift. These are pure
 // functions: they make no database calls. Callers pass a product
 // lookup and apply the returned needs inside their own transaction.
-import type { Product, SaleItem } from './db';
+import type { Product, SaleItem, UnitLevel } from './db';
 
 export const roundQty = (x: number): number => Math.round((x + Number.EPSILON) * 1000) / 1000;
 
@@ -14,6 +14,52 @@ export const round2 = (x: number): number => Math.round((x + Number.EPSILON) * 1
 // True when the product carries a non-empty recipe (a dish). Also
 // imported by the POS page for its stock/quantity treatment.
 export const hasRecipe = (p: Product): boolean => !!(p.recipe && p.recipe.length > 0);
+
+// A levels list is usable only when it obeys the save rules: at most
+// 3 entries, positive-integer factors strictly decreasing with each
+// factor divisible by the next, last factor 1, non-empty names.
+// Anything else falls back to today's single-number display.
+export function validLevels(levels: UnitLevel[] | undefined): UnitLevel[] | undefined {
+  if (!levels || levels.length === 0 || levels.length > 3) return undefined;
+  for (const l of levels) {
+    if (!l.name || !l.name.trim()) return undefined;
+    if (!Number.isInteger(l.factor) || l.factor <= 0) return undefined;
+  }
+  if (levels[levels.length - 1].factor !== 1) return undefined;
+  for (let i = 0; i < levels.length - 1; i++) {
+    if (levels[i].factor <= levels[i + 1].factor) return undefined;
+    if (levels[i].factor % levels[i + 1].factor !== 0) return undefined;
+  }
+  return levels;
+}
+
+// Largest-first breakdown of a base-unit stock quantity, e.g. stock
+// 59 with [12, 1] -> "4 ဒါဇင် + 11 ခု".
+// With no usable levels this returns EXACTLY today's strings:
+// formatQty(stock) + ' ' + unit when showUnit, else formatQty(stock).
+// Decimal stock: the integer part breaks down; the fractional
+// remainder stays on the smallest level via formatQty.
+export function formatLevels(stock: number, levels: UnitLevel[] | undefined, unit: string, showUnit = true): string {
+  const valid = validLevels(levels);
+  if (!valid) return showUnit ? formatQty(stock) + ' ' + unit : formatQty(stock);
+  const rounded = roundQty(stock);
+  if (!Number.isFinite(rounded) || rounded <= 0) return showUnit ? '0 ' + unit : '0';
+  const whole = Math.floor(rounded);
+  const frac = roundQty(rounded - whole);
+  const parts: string[] = [];
+  let rest = whole;
+  for (let i = 0; i < valid.length; i++) {
+    const lv = valid[i];
+    const isLast = i === valid.length - 1;
+    const count = isLast ? rest : Math.floor(rest / lv.factor);
+    const amount = isLast && frac > 0 ? roundQty(count + frac) : count;
+    if (amount > 0 || (isLast && parts.length === 0)) {
+      parts.push(formatQty(amount) + ' ' + lv.name);
+    }
+    if (!isLast) rest = rest - count * lv.factor;
+  }
+  return parts.join(' + ');
+}
 
 export interface StockNeed { productId: string; amount: number; label: string; dishName?: string; }
 

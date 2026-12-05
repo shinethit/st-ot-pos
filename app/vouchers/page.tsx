@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import { db, type Product, type VoucherItem, type InventoryVoucher } from '@/lib/db';
 import { roundQty } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Search, Trash2, X, CheckCircle2, Camera, ImagePlus, Eye } from 'lucide-react';
 import { format } from 'date-fns';
@@ -139,6 +140,9 @@ export default function VouchersPage() {
 
   const vouchers = useLiveQuery(() => db.vouchers.orderBy('createdAt').reverse().toArray());
   const allProducts = useLiveQuery(() => db.products.toArray());
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const modules = settings?.modules ?? DEFAULT_MODULES;
+  const [levelSel, setLevelSel] = useState<Record<string, number>>({});
 
   const knownSuppliers = React.useMemo(() => {
     const seen = new Map<string, { name: string; phone?: string }>();
@@ -413,23 +417,50 @@ export default function VouchersPage() {
 
                 {/* Items table */}
                 <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
-                  <div className="grid grid-cols-[1fr_80px_110px_90px_40px] gap-3 px-4 py-3 border-b"
+                  <div className="grid grid-cols-[1fr_80px_70px_110px_90px_40px] gap-3 px-4 py-3 border-b"
                     style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
                     <div className="col-header">ပစ္စည်း</div>
                     <div className="col-header">အရေ</div>
+                    <div className="col-header">ယူနစ်</div>
                     <div className="col-header">ရင်းစျေး</div>
                     <div className="col-header text-right">စုစုပေါင်း</div>
                     <div />
                   </div>
-                  {voucherItems.map(item => (
+                  {voucherItems.map(item => {
+                    const prod = (allProducts || []).find(p => p.id === item.productId);
+                    const levels = modules.units ? (prod?.unitLevels ?? []) : [];
+                    const selFactor = levelSel[item.productId] ?? 1;
+                    const factor = levels.some(l => l.factor === selFactor) ? selFactor : 1;
+                    const enteredQty = factor > 1 ? roundQty(item.quantity / factor) : item.quantity;
+                    return (
                     <div key={item.productId}
-                      className="grid grid-cols-[1fr_80px_110px_90px_40px] gap-3 px-4 py-3 items-center border-b"
+                      className="grid grid-cols-[1fr_80px_70px_110px_90px_40px] gap-3 px-4 py-3 items-center border-b"
                       style={{ borderColor: 'var(--line)' }}>
                       <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{item.name}</div>
-                      <input type="number" step="0.001" value={item.quantity}
-                        onChange={e => updateItem(item.productId, 'quantity', roundQty(parseFloat(e.target.value)) || 0)}
+                      <input type="number" step={modules.units ? '0.001' : '1'} value={enteredQty}
+                        onChange={e => {
+                          const entered = modules.units ? roundQty(parseFloat(e.target.value)) || 0 : parseInt(e.target.value) || 0;
+                          updateItem(item.productId, 'quantity', roundQty(entered * factor));
+                          if (factor > 1) updateItem(item.productId, 'unit', prod?.unitLevels?.find(l => l.factor === factor)?.name ?? item.unit);
+                        }}
                         className="w-full rounded-lg p-2 text-sm font-mono font-black focus:outline-none"
                         style={{ background: 'var(--card2)', color: 'var(--ink)' }} />
+                      {modules.units && levels.length > 1 ? (
+                        <select value={String(factor)} onChange={e => {
+                          const f = parseInt(e.target.value, 10) || 1;
+                          setLevelSel(prev => ({ ...prev, [item.productId]: f }));
+                          const lv = levels.find(l => l.factor === f);
+                          updateItem(item.productId, 'unit', lv && f > 1 ? lv.name : prod?.unit ?? item.unit);
+                        }}
+                          className="w-full rounded-lg p-2 text-xs font-bold focus:outline-none"
+                          style={{ background: 'var(--card2)', color: 'var(--ink)' }}>
+                          {levels.map(lv => (
+                            <option key={lv.factor} value={String(lv.factor)}>{lv.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="text-xs font-bold" style={{ color: 'var(--ink-light)' }}>{item.unit}</span>
+                      )}
                       <input type="number" value={item.purchasePrice}
                         onChange={e => updateItem(item.productId, 'purchasePrice', parseFloat(e.target.value) || 0)}
                         className="w-full rounded-lg p-2 text-sm font-mono font-black focus:outline-none"
@@ -442,7 +473,8 @@ export default function VouchersPage() {
                         <Trash2 size={13} />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                   {voucherItems.length === 0 && (
                     <div className="py-10 text-center font-display italic" style={{ opacity: 0.2 }}>
                       ဘယ်ဘက်မှ ပစ္စည်းများကို ရွေးချယ်ပါ

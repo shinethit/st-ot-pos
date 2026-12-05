@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { db, type Product, type SaleItem, type Customer, type Credit, getSettings } from '@/lib/db';
-import { roundQty, formatQty, hasRecipe, expandDeductions } from '@/lib/stock';
+import { db, type Product, type SaleItem, type Customer, type Credit, type ShopModules, getSettings } from '@/lib/db';
+import { roundQty, formatQty, formatLevels, hasRecipe, expandDeductions } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Search, Plus, Minus, Trash2, CreditCard, Banknote, ScanLine,
@@ -162,7 +163,7 @@ function scarcestIngredient(p: Product, all: Product[] | undefined): { ingredien
   return worst ? { ingredientId: worst.ingredientId, name: worst.name } : undefined;
 }
 
-const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch, maxServings }: { product: Product; onAdd: (p: Product) => void; onAddBatch?: (p: Product) => void; maxServings?: number }) {
+const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch, maxServings, unitsOn }: { product: Product; onAdd: (p: Product) => void; onAddBatch?: (p: Product) => void; maxServings?: number; unitsOn?: boolean }) {
   const isRecipeDish = hasRecipe(product);
   const outOfStock = product.isService ? false : isRecipeDish ? (maxServings ?? 1) === 0 : product.stock === 0;
   const hasBatch = product.batchEnabled && product.batchSize && product.batchUnit;
@@ -189,10 +190,10 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
         <div className="font-mono font-black text-sm text-[#2C2420]">{product.price === 0 ? <span className="text-amber-500 text-[9px]">ဈေးမသတ်မှတ်ရသေး</span> : product.price.toLocaleString()}</div>
         <div className={`text-[8px] font-black px-1.5 py-0.5 rounded shrink-0 ${
           outOfStock ? 'bg-gray-100 text-gray-400' : !isRecipeDish && product.stock < 10 ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'
-        }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : isRecipeDish ? '—' : formatQty(product.stock) + (product.sellUnit && product.sellUnit !== product.unit ? ' (' + formatQty(product.stock / sellFactor(product)) + ' ' + product.sellUnit + ')' : '')}</div>
+        }`}>{outOfStock ? 'ပြတ်' : product.isService ? '∞' : isRecipeDish ? '—' : (unitsOn ? formatLevels(product.stock, product.unitLevels, product.unit, false) : formatQty(product.stock)) + (unitsOn && product.sellUnit && product.sellUnit !== product.unit ? ' (' + formatQty(product.stock / sellFactor(product)) + ' ' + product.sellUnit + ')' : '')}</div>
       </div>
       </button>
-      {hasBatch && !outOfStock && (
+      {unitsOn && hasBatch && !outOfStock && (
         <button
           onClick={() => onAddBatch?.(product)}
           className="w-full px-3 pb-2.5 text-[9px] font-black uppercase tracking-widest rounded-b-2xl transition-colors active:scale-95"
@@ -329,9 +330,15 @@ export default function PosPage() {
   const [pendingConversion, setPendingConversion] = useState<{ quotationId: number } | null>(null);
   const [editQuotation, setEditQuotation] = useState<{ quotationId: number } | null>(null);
 
+  // Module toggles (v2.3): read from the settings row. POS loads
+  // settings on mount and remounts on navigation, so a toggle flipped
+  // in Settings is visible the next time POS opens.
+  const [modules, setModules] = useState<ShopModules>(DEFAULT_MODULES);
+
   // Load KPay settings
   useEffect(() => {
     getSettings().then(s => {
+      setModules(s.modules ?? DEFAULT_MODULES);
       setKpayPhone(s.kpayPhone);
       setKpayName(s.kpayName);
       setKpayQr(s.kpayQrImage);
@@ -356,8 +363,17 @@ export default function PosPage() {
         const data = JSON.parse(raw);
         if (Array.isArray(data.items)) {
           setCart(data.items);
-          setSelectedTable(typeof data.tableId === 'number' && data.tableName ? { id: data.tableId, name: data.tableName } : null);
-          if (data.orderType) setOrderType(data.orderType);
+          // Tables OFF (§3.3): drop the quotation's stored table
+          // context for THIS sale only; the quotation row is untouched.
+          // The intake effect runs on mount, before the modules state
+          // loads, so read the stored settings row directly (the
+          // AppLayout gate already ran detection before POS mounted).
+          void getSettings().then(s => {
+            if ((s.modules ?? DEFAULT_MODULES).tables) {
+              setSelectedTable(typeof data.tableId === 'number' && data.tableName ? { id: data.tableId, name: data.tableName } : null);
+              if (data.orderType) setOrderType(data.orderType);
+            }
+          });
           setPendingConversion({ quotationId: data.quotationId });
         }
       }
@@ -374,8 +390,16 @@ export default function PosPage() {
         const data = JSON.parse(raw);
         if (Array.isArray(data.items)) {
           setCart(data.items);
-          setSelectedTable(typeof data.tableId === 'number' && data.tableName ? { id: data.tableId, name: data.tableName } : null);
-          if (data.orderType) setOrderType(data.orderType);
+          // Tables OFF (§3.3): drop the quotation's stored table
+          // context for THIS edit only; the quotation row is untouched
+          // (saveQuotationChanges keeps its stored fields while OFF).
+          // Read the stored settings row directly: see pos-30.
+          void getSettings().then(s => {
+            if ((s.modules ?? DEFAULT_MODULES).tables) {
+              setSelectedTable(typeof data.tableId === 'number' && data.tableName ? { id: data.tableId, name: data.tableName } : null);
+              if (data.orderType) setOrderType(data.orderType);
+            }
+          });
           setEditQuotation({ quotationId: data.quotationId });
           setPendingConversion(null);
           setQuoteCustomerName(data.customerName ?? '');
@@ -408,10 +432,15 @@ export default function PosPage() {
 
   const filteredProducts = useMemo(() => {
     const products = allProducts || [];
-    if (!debouncedSearch) return products;
+    // Module gates (v2.3): service products and recipe dishes are
+    // hidden from the grid/search while their module is OFF.
+    // Products WITH modifierGroups but WITHOUT a recipe still sell
+    // at base price (the picker is gated separately in addToCart).
+    const visible = products.filter(p => (modules.service || !p.isService) && (modules.recipe || !hasRecipe(p)));
+    if (!debouncedSearch) return visible;
     const s = debouncedSearch.toLowerCase();
-    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s) || (p.sku ?? '').toLowerCase().includes(s));
-  }, [allProducts, debouncedSearch]);
+    return visible.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s) || (p.sku ?? '').toLowerCase().includes(s));
+  }, [allProducts, debouncedSearch, modules]);
 
   const filteredCustomers = useMemo(() => {
     const customers = allCustomers || [];
@@ -505,13 +534,19 @@ export default function PosPage() {
   };
 
   const addToCart = useCallback((product: Product, asBatch = false) => {
-    if (!asBatch && (product.modifierGroups ?? []).length > 0) {
+    // Module gates (v2.3): a product whose module is OFF cannot be
+    // added. This also covers the barcode scanner, which calls
+    // addToCart directly and bypasses the grid filter.
+    if (!modules.service && product.isService) return;
+    if (!modules.recipe && hasRecipe(product)) return;
+    if (!modules.units && asBatch) return;
+    if (modules.recipe && !asBatch && (product.modifierGroups ?? []).length > 0) {
       setPickerProduct(product);
       setPickerSelections({});
       setPickerEditKey(null);
       return;
     }
-    if (!asBatch && product.isService && product.labourRatePerSqFt) {
+    if (modules.service && !asBatch && product.isService && product.labourRatePerSqFt) {
       openAreaEditorForProduct(product);
       return;
     }
@@ -529,7 +564,7 @@ export default function PosPage() {
       ? (product.batchPrice ?? product.price * batchSize)
       : product.price;
     const batchKey = asBatch ? `${product.id!}_batch` : product.id!;
-    const factor = sellFactor(product);
+    const factor = modules.units ? sellFactor(product) : 1;
     setCart(prev => {
       const ex = prev.find(i => lineKeyOf(i) === batchKey);
       if (ex) {
@@ -560,7 +595,7 @@ export default function PosPage() {
         batchUnit: asBatch ? (product.batchUnit ?? 'Batch') : undefined,
       }];
     });
-  }, [allProducts]);
+  }, [allProducts, modules]);
 
   const addBatch = useCallback((p: Product) => addToCart(p, true), [addToCart]);
 
@@ -640,11 +675,11 @@ export default function PosPage() {
       let cap: number;
       if (product && hasRecipe(product)) cap = maxServingsFor(product, allProducts) ?? Infinity;
       else if (item.isBatch) cap = Math.floor(stock / (item.batchSize ?? 1));
-      else if (product?.allowDecimal) cap = roundQty(stock / sellFactor(product));
-      else cap = Math.floor(stock / (product ? sellFactor(product) : 1));
+      else if (modules.units && product?.allowDecimal) cap = roundQty(stock / sellFactor(product));
+      else cap = Math.floor(stock / (product && modules.units ? sellFactor(product) : 1));
       return { ...item, quantity: Math.min(cap, next) };
     }).filter(i => i.quantity > 0));
-  }, [allProducts]);
+  }, [allProducts, modules]);
 
   const updateQuantityTo = useCallback((lineKey: string, value: number) => {
     if (!Number.isFinite(value)) return;
@@ -660,16 +695,16 @@ export default function PosPage() {
         return { ...item, quantity: next };
       }
       const stock = product?.stock ?? Infinity;
-      if (product && !product.allowDecimal) next = Math.floor(next);
+      if (product && !(modules.units && product.allowDecimal)) next = Math.floor(next);
       let cap: number;
       if (product && hasRecipe(product)) cap = maxServingsFor(product, allProducts) ?? Infinity;
       else if (item.isBatch) cap = Math.floor(stock / (item.batchSize ?? 1));
-      else if (product?.allowDecimal) cap = roundQty(stock / sellFactor(product));
-      else cap = Math.floor(stock / (product ? sellFactor(product) : 1));
-      if (product?.allowDecimal && !item.isBatch && next < 0.001) next = 0.001;
+      else if (modules.units && product?.allowDecimal) cap = roundQty(stock / sellFactor(product));
+      else cap = Math.floor(stock / (product && modules.units ? sellFactor(product) : 1));
+      if (modules.units && product?.allowDecimal && !item.isBatch && next < 0.001) next = 0.001;
       return { ...item, quantity: Math.min(cap, next) };
     }).filter(i => i.quantity > 0));
-  }, [allProducts]);
+  }, [allProducts, modules]);
 
   const updateItemDiscount = useCallback((lineKey: string, type: 'fixed' | 'percent', value: number) => {
     if (!canDiscount) return;
@@ -738,9 +773,9 @@ export default function PosPage() {
       total: calc.total,
       customerName: quoteCustomerName.trim() || undefined,
       customerPhone: quotePhone.trim() || undefined,
-      tableId: selectedTable?.id,
-      tableName: selectedTable?.name,
-      orderType,
+      tableId: modules.tables ? selectedTable?.id : existing.tableId,
+      tableName: modules.tables ? selectedTable?.name : existing.tableName,
+      orderType: modules.tables ? orderType : existing.orderType,
       validUntil: quoteValidUntil ? new Date(quoteValidUntil + 'T23:59:59').getTime() : existing.validUntil,
       notes: quoteNotes.trim() || undefined,
       updatedAt: Date.now(),
@@ -770,9 +805,9 @@ export default function PosPage() {
       total: calc.total,
       customerName: quoteCustomerName.trim(),
       customerPhone: quotePhone.trim() || undefined,
-      tableId: selectedTable?.id,
-      tableName: selectedTable?.name,
-      orderType,
+      tableId: modules.tables ? selectedTable?.id : undefined,
+      tableName: modules.tables ? selectedTable?.name : undefined,
+      orderType: modules.tables ? orderType : undefined,
       validUntil: quoteValidUntil ? new Date(quoteValidUntil + 'T23:59:59').getTime() : now + 7 * 24 * 60 * 60 * 1000,
       status: 'draft',
       notes: quoteNotes.trim() || undefined,
@@ -819,9 +854,9 @@ export default function PosPage() {
         const saleId = await db.sales.add({
           items: cart, total, subtotal, taxAmount,
           discountAmount: txnDiscount, discountType, discountValue,
-          tableId: selectedTable?.id,
-          tableName: selectedTable?.name,
-          orderType,
+          tableId: modules.tables ? selectedTable?.id : undefined,
+          tableName: modules.tables ? selectedTable?.name : undefined,
+          orderType: modules.tables ? orderType : undefined,
           customerId: selectedCustomer?.id,
           pointsEarned, pointsRedeemed: redeemPoints,
           paymentMethod,
@@ -989,10 +1024,10 @@ export default function PosPage() {
                 {item.area && (
                   <div className="text-[9px] font-bold" style={{ color: 'var(--ink2)' }}>{item.area.widthFt} ft × {item.area.lengthFt} ft = {item.area.sqFt} sq ft @ {item.area.ratePerSqFt.toLocaleString()}/sq ft</div>
                 )}
-                {!item.isBatch && (item.modifiers?.length || (lineProduct(item)?.modifierGroups ?? []).length > 0) && (
+                {modules.recipe && !item.isBatch && (item.modifiers?.length || (lineProduct(item)?.modifierGroups ?? []).length > 0) && (
                   <button type="button" onClick={() => openPickerForLine(item.lineKey ?? item.productId)} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>ရွေးချယ်မှု ပြင်မည်</button>
                 )}
-                {item.area && (
+                {modules.service && item.area && (
                   <button type="button" onClick={() => openAreaEdit(item.lineKey ?? item.productId)} className="text-[9px] font-black underline text-left" style={{ color: 'var(--gold)' }}>Area ပြင်မည်</button>
                 )}
                 {item.area ? (
@@ -1033,16 +1068,16 @@ export default function PosPage() {
             })()}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1 bg-[#2C2420]/5 rounded-lg p-1">
-                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, -(lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Minus size={10} /></button>
-                {lineProduct(item)?.allowDecimal && !item.isBatch && !item.area ? (
+                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, -(modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Minus size={10} /></button>
+                {modules.units && lineProduct(item)?.allowDecimal && !item.isBatch && !item.area ? (
                   <input key={(item.lineKey ?? item.productId) + ':' + item.quantity} type="number" step="0.001" inputMode="decimal" defaultValue={formatQty(item.quantity)}
                     className="w-14 text-center font-mono text-xs font-black bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                     onBlur={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) updateQuantityTo(item.lineKey ?? item.productId, v); }}
                     onKeyDown={e => { if (e.key === 'Enter') { const v = parseFloat((e.target as HTMLInputElement).value); if (Number.isFinite(v)) updateQuantityTo(item.lineKey ?? item.productId, v); (e.target as HTMLInputElement).blur(); } }} />
                 ) : (
-                  <span className="w-6 text-center font-mono text-xs font-black">{(() => { const prod = lineProduct(item); return formatQty(item.quantity) + (!item.isBatch && prod?.sellUnit ? ' ' + prod.sellUnit : ''); })()}</span>
+                  <span className="w-6 text-center font-mono text-xs font-black">{(() => { const prod = lineProduct(item); return formatQty(item.quantity) + (!item.isBatch && modules.units && prod?.sellUnit ? ' ' + prod.sellUnit : ''); })()}</span>
                 )}
-                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, (lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Plus size={10} /></button>
+                <button disabled={!!item.area} onClick={() => updateQuantity(item.lineKey ?? item.productId, (modules.units && lineProduct(item)?.allowDecimal && !item.isBatch ? 0.5 : 1))} className="p-1 hover:bg-white rounded-md disabled:opacity-30"><Plus size={10} /></button>
               </div>
               <div className="flex items-center gap-1 bg-[#2C2420]/5 rounded-lg p-1 flex-1">
                 <Tag size={9} className="opacity-30 shrink-0" />
@@ -1178,23 +1213,25 @@ export default function PosPage() {
               value={search} onChange={e => setSearch(e.target.value)} autoFocus />
           </div>
           {/* Service item button */}
-          <button onClick={() => { clearSvcForm(); setServiceModal(true); }}
+          {modules.service && (<button onClick={() => { clearSvcForm(); setServiceModal(true); }}
             className="px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest shrink-0"
             style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}
             title="Service ထည့်မည်">
             + Svc
           </button>
+          )}
           {/* Camera scan button */}
           <button onClick={() => setIsScannerOpen(true)} title="Barcode Scan"
             className="flex items-center justify-center px-3 py-3 rounded-xl border border-[#2C2420]/10 bg-white text-[#2C2420]/50 hover:text-[#8B6B4F] hover:border-[#8B6B4F]/40 transition-colors shadow-sm shrink-0">
             <Camera size={18} />
           </button>
-          <button type="button" onClick={() => setShowTableModal(true)}
+          {modules.tables && (<button type="button" onClick={() => setShowTableModal(true)}
             className="flex items-center gap-1.5 px-3 py-3 rounded-xl text-[10px] font-black shrink-0 border"
             style={selectedTable ? { background: 'var(--gold-dim)', color: 'var(--gold)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
             {selectedTable ? selectedTable.name : 'စားပွဲ မရွေးထား'}
             <ChevronDown size={10} />
           </button>
+          )}
           <button onClick={() => setIsCustomerModalOpen(true)}
             className={`flex items-center gap-2 px-3 py-3 rounded-xl border transition-colors shadow-sm shrink-0 ${
               selectedCustomer ? 'bg-[#2C2420] text-[#FDFCF8] border-[#2C2420]' : 'bg-white border-[#2C2420]/10 text-[#2C2420]'
@@ -1215,7 +1252,7 @@ export default function PosPage() {
         <div className="flex-1 overflow-y-auto">
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
             {filteredProducts.map(p => (
-              <ProductCard key={p.id} product={p} maxServings={maxServingsFor(p, allProducts)} onAdd={addToCart} onAddBatch={addBatch} />
+              <ProductCard key={p.id} product={p} maxServings={maxServingsFor(p, allProducts)} unitsOn={modules.units} onAdd={addToCart} onAddBatch={addBatch} />
             ))}
             {filteredProducts.length === 0 && (
               <div className="col-span-4 py-20 text-center opacity-20 italic font-display text-xl">ပစ္စည်းမတွေ့ပါ</div>
@@ -1356,7 +1393,7 @@ export default function PosPage() {
                     </div>
                   </div>
                 )}
-                {(selectedTable || orderType !== 'takeaway') && (
+                {modules.tables && (selectedTable || orderType !== 'takeaway') && (
                   <div className="text-[10px] font-bold mb-3 px-1" style={{ color: 'var(--ink2)' }}>
                     {selectedTable ? selectedTable.name + ' · ' : ''}{orderType === 'dine-in' ? 'ဆိုင်မှာစား' : orderType === 'takeaway' ? 'ယူသွားမည်' : 'ပို့ဆောင်မည်'}
                   </div>
@@ -1382,6 +1419,7 @@ export default function PosPage() {
                 </div>
 
                 {/* Order type */}
+                {modules.tables && (
                 <div className="grid grid-cols-3 gap-2 mb-5">
                   <button type="button" onClick={() => setOrderType('dine-in')}
                     className="py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest border"
@@ -1399,6 +1437,7 @@ export default function PosPage() {
                     ပို့ဆောင်မည်
                   </button>
                 </div>
+                )}
 
                 {/* Payment methods: Cash, KPay, Card */}
                 <div className="grid grid-cols-3 gap-2 mb-5">
@@ -1461,7 +1500,7 @@ export default function PosPage() {
                 <p className="text-sm opacity-50 mt-1 font-mono">{total.toLocaleString()} MMK</p>
               </div>
               <div className="flex flex-col gap-2 pt-2">
-                {cart.some(i => (i.recipeSnapshot ?? []).length > 0 && !i.area) && (
+                {modules.recipe && cart.some(i => (i.recipeSnapshot ?? []).length > 0 && !i.area) && (
                   <button onClick={() => { printKitchenTicket({ items: cart, tableName: selectedTable?.name, orderType, createdBy: session?.username ?? 'unknown' }); }}
                     className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
                     <Printer size={16} /> မီးဖိုချောင် လက်မှတ်ထုတ်မည်

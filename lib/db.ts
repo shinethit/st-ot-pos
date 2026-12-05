@@ -73,6 +73,12 @@ export interface Quotation {
   convertedSaleId?: string;
 }
 
+export interface UnitLevel {
+  name: string;
+  // How many BASE units one of this level holds (e.g. 12 for a dozen).
+  factor: number;
+}
+
 export interface Product {
   id?: string;
   name: string;
@@ -83,6 +89,10 @@ export interface Product {
   lastPurchasePrice: number;
   stock: number;
   unit: string;
+  // Optional packaging levels, largest first; the last entry is the
+  // base unit itself (factor 1, name === unit). Absent/empty means
+  // today's single-unit behaviour. Stored in base units everywhere.
+  unitLevels?: UnitLevel[];
   category: string;
   markupPct?: number;        // per-product markup override (e.g. 30 = 30%)
   expiryDate?: number;       // unix timestamp of expiry
@@ -322,6 +332,17 @@ export interface CreditPayment {
 }
 
 // App Settings (Shop + KPay + Printer + Sync)
+// Shop-type module toggles. Core features (sales, quotations,
+// inventory, dashboard) are always on; each flag gates only the
+// creation/entry UI of its module. History is never gated.
+export interface ShopModules {
+  service: boolean;
+  units: boolean;
+  recipe: boolean;
+  tables: boolean;
+  expiry: boolean;
+}
+
 export interface AppSettings {
   id?: number;
   // Shop identity
@@ -337,9 +358,11 @@ export interface AppSettings {
   // Printer
   paperSize: '80mm' | '58mm' | 'a5';
   showPrintPreview: boolean;
+  // Absent on pre-v2.3 rows: getSettings() merges DEFAULT_SETTINGS.
+  // The one-time detection reads the RAW row, never this merge.
+  modules?: ShopModules;
   receiptFooter: string;     // custom footer text e.g. "ကျေးဇူးတင်ပါသည်"
   // Sync
-  syncUrl: string;           // GAS Web App URL (replaces env var)
   // Business rules
   pointsPerAmount: number;   // e.g. 1 point per 1000 MMK
   // Pricing
@@ -534,12 +557,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   paperSize: '80mm',
   showPrintPreview: true,
   receiptFooter: 'ကျေးဇူးတင်ပါသည်',
-  syncUrl: process.env.NEXT_PUBLIC_SYNC_URL || '',
   pointsPerAmount: 1000,
   globalMarkupPct: 30,
   taxPct: 0,
   taxEnabled: false,
   barcodeEnabled: true,
+  // New shops start Core-only; existing shops are auto-detected once
+  // in the AppLayout gate (lib/modules.ts). Must match the inline
+  // all-false literal there; db.ts must NOT import lib/modules.ts.
+  modules: { service: false, units: false, recipe: false, tables: false, expiry: false },
 };
 
 export async function saveSettings(updates: Partial<AppSettings>): Promise<void> {

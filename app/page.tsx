@@ -2,7 +2,8 @@
 
 import React, { useMemo } from 'react';
 import { db } from '@/lib/db';
-import { formatQty } from '@/lib/stock';
+import { formatQty, formatLevels } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { History, ChevronRight,
   Package, Clock,
@@ -120,6 +121,9 @@ export default function Dashboard() {
   const pendingCreditTotal = useMemo(() =>
     (openCredits || []).reduce((s, c) => s + (c.total - c.paidAmount), 0), [openCredits]);
 
+  const settings = useLiveQuery(() => db.settings.toCollection().first());
+  const modules = settings?.modules ?? DEFAULT_MODULES;
+
   // Top sellers (7 days): aggregate the already-loaded 7-day sales
   // with the same return exclusion as last7Days; names from products.
   const topSellers = useMemo(() => {
@@ -227,7 +231,7 @@ export default function Dashboard() {
             <Package size={16} style={{ color: 'var(--gold)' }} />
             <h3 className="font-display italic text-lg" style={{ color: 'var(--ink)' }}>
               သတိပေးချက်များ
-              <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black">{[stockAlerts.outOfStock.length > 0, stockAlerts.critical.length > 0, stockAlerts.low.length > 0, pendingCreditTotal > 0, expiryAlerts.length > 0].filter(Boolean).length}</span>
+              <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[9px] font-black">{[stockAlerts.outOfStock.length > 0, stockAlerts.critical.length > 0, stockAlerts.low.length > 0, pendingCreditTotal > 0, modules.expiry && expiryAlerts.length > 0].filter(Boolean).length}</span>
             </h3>
           </div>
         </div>
@@ -251,7 +255,7 @@ export default function Dashboard() {
               <div className="flex-1 min-w-0">
                 <span className="text-xs font-black" style={{ color: 'var(--ink)' }}>Critical stock ({`≤${CRITICAL_STOCK_THRESHOLD}`}) — {stockAlerts.critical.length} မျိုး — </span>
                 <span className="text-xs truncate" style={{ color: 'var(--ink2)' }}>
-                  {stockAlerts.critical.map(p => `${p.name} (${formatQty(p.stock)})`).slice(0, 3).join(', ')}
+                  {stockAlerts.critical.map(p => `${p.name} (${modules.units ? formatLevels(p.stock, p.unitLevels, p.unit, false) : formatQty(p.stock)})`).slice(0, 3).join(', ')}
                 </span>
               </div>
               <ChevronRight size={14} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
@@ -263,7 +267,7 @@ export default function Dashboard() {
               <div className="flex-1 min-w-0">
                 <span className="text-xs font-black" style={{ color: 'var(--ink)' }}>Low stock {`(<${LOW_STOCK_THRESHOLD})`} — {stockAlerts.low.length} မျိုး — </span>
                 <span className="text-xs truncate" style={{ color: 'var(--ink2)' }}>
-                  {stockAlerts.low.map(p => `${p.name} (${formatQty(p.stock)})`).slice(0, 3).join(', ')}
+                  {stockAlerts.low.map(p => `${p.name} (${modules.units ? formatLevels(p.stock, p.unitLevels, p.unit, false) : formatQty(p.stock)})`).slice(0, 3).join(', ')}
                 </span>
               </div>
               <ChevronRight size={14} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
@@ -280,7 +284,7 @@ export default function Dashboard() {
               <ChevronRight size={14} className="shrink-0" style={{ color: 'var(--ink-light)' }} />
             </Link>
           )}
-          {expiryAlerts.length > 0 && (
+          {modules.expiry && expiryAlerts.length > 0 && (
             <div>
               <div className="flex items-center gap-3 px-4 md:px-5 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
                 <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
@@ -294,7 +298,7 @@ export default function Dashboard() {
                     <div key={p.id} className="flex items-center justify-between px-4 md:px-5 py-2.5 border-b" style={{ borderColor: 'var(--line)' }}>
                       <div className="min-w-0">
                         <span className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{p.name}</span>
-                        <span className="text-[9px] font-mono ml-2" style={{ color: 'var(--ink-light)' }}>stock: {formatQty(p.stock)}</span>
+                        <span className="text-[9px] font-mono ml-2" style={{ color: 'var(--ink-light)' }}>stock: {modules.units ? formatLevels(p.stock, p.unitLevels, p.unit, false) : formatQty(p.stock)}</span>
                       </div>
                       <span className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ${expired ? 'bg-red-100 text-red-700' : days <= 7 ? 'bg-red-50 text-red-600' : days <= 14 ? 'bg-orange-50 text-orange-600' : 'bg-amber-50 text-amber-600'}`}>
                         {expired ? `${Math.abs(days)}ရက် ကျော်ပြီ` : days === 0 ? 'ယနေ့ ကုန်မည်' : `${days}ရက် ကျန်`}
@@ -305,7 +309,7 @@ export default function Dashboard() {
               </div>
             </div>
           )}
-          {stockAlerts.outOfStock.length === 0 && stockAlerts.critical.length === 0 && stockAlerts.low.length === 0 && pendingCreditTotal === 0 && expiryAlerts.length === 0 && (
+          {stockAlerts.outOfStock.length === 0 && stockAlerts.critical.length === 0 && stockAlerts.low.length === 0 && pendingCreditTotal === 0 && (!modules.expiry || expiryAlerts.length === 0) && (
             <div className="px-4 md:px-5 py-3 text-xs font-bold" style={{ color: 'var(--ink2)' }}>သတိပေးချက် မရှိပါ — အဆင်ပြေ</div>
           )}
         </div>
