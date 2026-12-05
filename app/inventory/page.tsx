@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { db, type Product } from '@/lib/db';
+import { db, type Product, type RecipeLine, type ModifierGroup } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
+import { roundQty, formatQty } from '@/lib/stock';
 import { Plus, Search, Edit2, Trash2, AlertCircle, X, TrendingUp, AlertTriangle, Camera, ImagePlus, SlidersHorizontal, MinusCircle } from 'lucide-react';
 import { format, differenceInDays, isPast, isValid } from 'date-fns';
 
@@ -88,10 +89,10 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
   const REASONS = ['ပျက်စီး/သက်တမ်းကုန်', 'ဆုံးရှုံး/ပျောက်ဆုံး', 'ကိုယ်တိုင်သုံး', 'မှတ်တမ်းပြင်ဆင်', 'အခြား'];
 
   const handleSubmit = async () => {
-    const n = parseInt(qty) || 0;
+    const n = roundQty(parseFloat(qty)) || 0;
     if (n <= 0) return;
     const delta = mode === 'add' ? n : -n;
-    const newStock = Math.max(0, product.stock + delta);
+    const newStock = Math.max(0, roundQty(product.stock + delta));
     await db.products.update(product.id!, { stock: newStock, updatedAt: Date.now() });
     onClose();
   };
@@ -106,7 +107,7 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
           <button onClick={onClose} className="p-1.5 rounded-full hover:opacity-70" style={{ color: 'var(--ink)' }}><X size={18} /></button>
         </div>
         <div className="p-3 rounded-xl mb-4 text-sm font-bold" style={{ background: 'var(--card2)', color: 'var(--ink)' }}>
-          {product.name} — လက်ကျန်: <span className="font-mono font-black" style={{ color: 'var(--gold)' }}>{product.stock}</span>
+          {product.name} — လက်ကျန်: <span className="font-mono font-black" style={{ color: 'var(--gold)' }}>{formatQty(product.stock)}</span>
         </div>
         <div className="flex gap-2 mb-4">
           {(['remove', 'add'] as const).map(m => (
@@ -122,7 +123,7 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
         <div className="space-y-3">
           <div>
             <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အရေအတွက်</label>
-            <input type="number" min="1" value={qty} onChange={e => setQty(e.target.value)} autoFocus
+            <input type="number" min="0.001" step="0.001" value={qty} onChange={e => setQty(e.target.value)} autoFocus
               className="w-full rounded-xl p-3 font-mono font-black text-xl focus:outline-none"
               style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
           </div>
@@ -147,7 +148,7 @@ function AdjustModal({ product, onClose }: { product: Product; onClose: () => vo
         <div className="flex gap-3 mt-5">
           <button onClick={onClose} className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs border"
             style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
-          <button onClick={handleSubmit} disabled={!qty || parseInt(qty) <= 0}
+          <button onClick={handleSubmit} disabled={!qty || parseFloat(qty) <= 0}
             className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-30"
             style={{ background: mode === 'remove' ? '#ef4444' : 'var(--gold)', color: mode === 'remove' ? '#fff' : 'var(--ink)' }}>
             {mode === 'remove' ? 'နုတ်မည်' : 'ထည့်မည်'}
@@ -204,6 +205,13 @@ export default function InventoryPage() {
   const [fBatchSize, setFBatchSize] = useState('');
   const [fBatchUnit, setFBatchUnit] = useState('');
   const [fBatchPrice, setFBatchPrice] = useState('');
+  const [fHasRecipe, setFHasRecipe] = useState(false);
+  const [fRecipe, setFRecipe] = useState<RecipeLine[]>([]);
+  const [fModifierGroups, setFModifierGroups] = useState<ModifierGroup[]>([]);
+  const [fAllowDecimal, setFAllowDecimal] = useState(false);
+  const [fSellUnit, setFSellUnit] = useState('');
+  const [fBasePerSellUnit, setFBasePerSellUnit] = useState('');
+  const [fLabourRate, setFLabourRate] = useState('');
 
   const allProducts = useLiveQuery(() => db.products.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
@@ -246,10 +254,18 @@ export default function InventoryPage() {
       setFBatchSize(product.batchSize ? String(product.batchSize) : '');
       setFBatchUnit(product.batchUnit ?? '');
       setFBatchPrice(product.batchPrice ? String(product.batchPrice) : '');
+      setFHasRecipe(!!(product.recipe && product.recipe.length > 0));
+      setFRecipe(product.recipe ? product.recipe.map(r => ({ ...r })) : []);
+      setFModifierGroups(product.modifierGroups ? product.modifierGroups.map(g => ({ ...g, options: g.options.map(o => ({ ...o })) })) : []);
+      setFAllowDecimal(product.allowDecimal ?? false);
+      setFSellUnit(product.sellUnit ?? '');
+      setFBasePerSellUnit(product.basePerSellUnit != null ? String(product.basePerSellUnit) : '');
+      setFLabourRate(product.labourRatePerSqFt != null ? String(product.labourRatePerSqFt) : '');
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
       setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(nextSku()); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
+      setFHasRecipe(false); setFRecipe([]); setFModifierGroups([]); setFAllowDecimal(false); setFSellUnit(''); setFBasePerSellUnit(''); setFLabourRate('');
     }
     setIsModalOpen(true);
   };
@@ -283,20 +299,61 @@ export default function InventoryPage() {
       const dup = (allProducts || []).find(p => p.id !== editingProduct?.id && (p.sku ?? '').toLowerCase() === newSku.toLowerCase());
       if (dup) { alert('ဤ SKU ကို အခြားပစ္စည်းတွင် သုံးထားပြီးဖြစ်သည်။'); return; }
     }
+    const products = allProducts || [];
+    const recipeQtyById = new Map<string, number>();
+    if (fHasRecipe) {
+      for (const line of fRecipe) {
+        const ingredient = products.find(p => p.id === line.ingredientId);
+        if (!ingredient) { alert('ပါဝင်ပစ္စည်း တစ်ခုကို ရှာမတွေ့ပါ — ပြန်ရွေးပါ။'); return; }
+        if (ingredient.isService) { alert('ပါဝင်ပစ္စည်းအဖြစ် Service ပစ္စည်းကို သုံး၍မရပါ: ' + ingredient.name); return; }
+        if (ingredient.id === editingProduct?.id) { alert('ဟင်းပွဲကိုယ်တိုင်ကို ပါဝင်ပစ္စည်းအဖြစ် သုံး၍မရပါ။'); return; }
+        if (ingredient.recipe && ingredient.recipe.length > 0) { alert('ပါဝင်ပစ္စည်းတွင် ချက်ပြုတ်နည်း ထပ်မံ ပါဝင်၍မရပါ: ' + ingredient.name); return; }
+        if (!(line.qtyPerServing > 0)) { alert('ပါဝင်ပစ္စည်း ပမာဏတိုင်းအတွက် 0 ထက်ကြီးရမည်: ' + ingredient.name); return; }
+        recipeQtyById.set(line.ingredientId, (recipeQtyById.get(line.ingredientId) ?? 0) + line.qtyPerServing);
+      }
+    }
+    const mergedRecipe: RecipeLine[] = [];
+    recipeQtyById.forEach((qty, ingredientId) => { mergedRecipe.push({ ingredientId, qtyPerServing: roundQty(qty) }); });
+    const cleanGroups: ModifierGroup[] = [];
+    for (const group of fModifierGroups) {
+      if (group.name.trim() === '') { alert('Modifier group အမည်ကို ဖြည့်ပါ။'); return; }
+      if (group.options.length < 1) { alert('Modifier group တိုင်းတွင် အနည်းဆုံး option တစ်ခု ရှိရမည်: ' + group.name); return; }
+      const seenNames = new Set<string>();
+      for (const opt of group.options) {
+        if (opt.name.trim() === '') { alert('Modifier option အမည်ကို ဖြည့်ပါ။'); return; }
+        const key = opt.name.trim().toLowerCase();
+        if (seenNames.has(key)) { alert('Modifier option အမည် ထပ်နေသည်: ' + opt.name); return; }
+        seenNames.add(key);
+        if (!Number.isFinite(opt.priceDelta) || opt.priceDelta < 0) { alert('Modifier option ဈေးနှုန်း ထပ်ပေါင်းမှာ 0 သို့မဟုတ် ထက်ကြီးရမည်: ' + opt.name); return; }
+      }
+      cleanGroups.push({ ...group, name: group.name.trim(), options: group.options.map(o => ({ ...o, name: o.name.trim(), priceDelta: o.priceDelta })) });
+    }
+    const sellUnit = fSellUnit.trim();
+    const factorText = fBasePerSellUnit.trim();
+    if (sellUnit !== '' && !(parseFloat(factorText) > 0)) { alert('ရောင်းယူနစ် ရှိလျှင် basePerSellUnit (0 ထက်ကြီးသော) လိုအပ်သည်။'); return; }
+    if (sellUnit === '' && factorText !== '') { alert('basePerSellUnit ရှိလျှင် ရောင်းယူနစ် လိုအပ်သည်။'); return; }
+    if (fIsService && fLabourRate.trim() !== '' && !(parseFloat(fLabourRate) > 0)) { alert('Labour rate (တစ်စတုရန်းပေဈေး) မှာ 0 ထက်ကြီးရမည်။'); return; }
+    const batchOn = !fHasRecipe && !fAllowDecimal && fBatchEnabled;
     const data: Omit<Product, 'id'> = {
       name: fName.trim(), barcode: fBarcode.trim(),
       price: parseFloat(fPrice) || 0, cost: parseFloat(fCost) || 0,
       lastPurchasePrice: parseFloat(fCost) || 0,
-      stock: parseInt(fStock) || 0, unit: fUnit.trim(), category: fCategory.trim(),
+      stock: roundQty(parseFloat(fStock)) || 0, unit: fUnit.trim(), category: fCategory.trim(),
       markupPct: fMarkup !== '' ? parseFloat(fMarkup) : undefined,
       expiryDate: fExpiry ? new Date(fExpiry).getTime() : undefined,
       imageBase64: fImage,
       sku: fSku.trim() || undefined,
-      isService: fIsService,
-      batchEnabled: fBatchEnabled,
-      batchSize: fBatchEnabled && fBatchSize ? parseInt(fBatchSize) : undefined,
-      batchUnit: fBatchEnabled && fBatchUnit ? fBatchUnit : undefined,
-      batchPrice: fBatchEnabled && fBatchPrice ? parseFloat(fBatchPrice) : undefined,
+      isService: fHasRecipe ? false : fIsService,
+      batchEnabled: batchOn,
+      batchSize: batchOn && fBatchSize ? parseInt(fBatchSize) : undefined,
+      batchUnit: batchOn && fBatchUnit ? fBatchUnit : undefined,
+      batchPrice: batchOn && fBatchPrice ? parseFloat(fBatchPrice) : undefined,
+      recipe: fHasRecipe && mergedRecipe.length > 0 ? mergedRecipe : undefined,
+      modifierGroups: cleanGroups.length > 0 ? cleanGroups : undefined,
+      allowDecimal: fAllowDecimal,
+      sellUnit: sellUnit || undefined,
+      basePerSellUnit: sellUnit !== '' ? parseFloat(factorText) : undefined,
+      labourRatePerSqFt: fIsService && !fHasRecipe && fLabourRate.trim() !== '' ? parseFloat(fLabourRate) : undefined,
       updatedAt: Date.now(),
     };
     if (editingProduct?.id) await db.products.update(editingProduct.id, data);
@@ -305,6 +362,8 @@ export default function InventoryPage() {
   };
 
   const deleteProduct = async (id: string) => {
+    const usedBy = (allProducts || []).find(p => p.id !== id && (p.recipe ?? []).some(r => r.ingredientId === id));
+    if (usedBy) { alert('"' + usedBy.name + '" ဟင်းပွဲတွင် ပါဝင်ပစ္စည်းအဖြစ် သုံးထားသောကြောင့် ဖျက်၍မရပါ။'); return; }
     if (confirm('ဤပစ္စည်းကို ဖျက်ရန် သေချာပါသလား?')) await db.products.delete(id);
   };
   const closeModal = () => { setIsModalOpen(false); setEditingProduct(null); };
@@ -403,6 +462,10 @@ export default function InventoryPage() {
                             <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full"
                               style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>SVC</span>
                           )}
+                          {product.recipe && product.recipe.length > 0 && (
+                            <span className="text-[8px] font-black px-1.5 py-0.5 rounded-full"
+                              style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>Recipe</span>
+                          )}
                         </div>
                           <div className="text-[9px] font-mono mt-0.5" style={{ color: 'var(--ink-light)' }}>{(settings?.barcodeEnabled ?? true) && product.barcode ? `${product.barcode} · ` : ''}{product.unit}{product.sku ? ` · SKU: ${product.sku}` : ''}</div>
                         </div>
@@ -421,8 +484,8 @@ export default function InventoryPage() {
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <span className={`font-mono font-black text-base ${product.stock === 0 ? 'text-gray-400' : product.stock < 10 ? 'text-red-500' : ''}`}
-                          style={product.stock >= 10 ? { color: 'var(--gold)' } : {}}>{product.stock}</span>
-                        {product.stock < 10 && <AlertCircle size={12} className="text-red-400 animate-pulse" />}
+                          style={product.stock >= 10 ? { color: 'var(--gold)' } : {}}>{product.recipe && product.recipe.length > 0 ? '—' : formatQty(product.stock) + ' ' + product.unit}</span>
+                        {!(product.recipe && product.recipe.length > 0) && product.stock < 10 && <AlertCircle size={12} className="text-red-400 animate-pulse" />}
                       </div>
                     </td>
                     <td className="px-3 py-3">
@@ -486,16 +549,24 @@ export default function InventoryPage() {
                         Stock မသိမ်းဘဲ ရောင်းချနိုင်မည် (ဆေးထိုးခ၊ ပြုပြင်ခ...)
                       </div>
                     </div>
-                    <button type="button" onClick={() => setFIsService(v => !v)}
-                      className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                    <button type="button" onClick={() => setFIsService(v => !v)} disabled={fHasRecipe}
+                      className="w-11 h-6 rounded-full transition-colors relative shrink-0 disabled:opacity-40"
                       style={{ background: fIsService ? 'var(--gold)' : 'var(--line-strong)' }}>
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${fIsService ? 'left-6' : 'left-1'}`} />
                     </button>
                   </div>
+                  {fIsService && (
+                    <div className="mt-3">
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>Labour rate — တစ်စတုရန်းပေဈေး (MMK, ရွေးချယ်နိုင်)</label>
+                      <input type="number" min="0" value={fLabourRate} onChange={e => setFLabourRate(e.target.value)} placeholder="မသတ်မှတ်ထားပါ"
+                        className="w-full rounded-xl p-2.5 text-xs font-mono font-black focus:outline-none"
+                        style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                  )}
                 </div>
 
                 {/* Batch / Package */}
-                {!fIsService && (
+                {!fIsService && !fHasRecipe && !fAllowDecimal && (
                 <div className="rounded-xl p-3 border" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
                   <div className="flex items-center justify-between mb-2">
                     <div>
@@ -544,6 +615,51 @@ export default function InventoryPage() {
                   )}
                 </div>
                 )}
+                <div className="col-span-2 rounded-xl p-3 border" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
+                  <div className="flex items-center justify-between mb-2">
+                    <div>
+                      <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>ချက်ပြုတ်နည်း (Recipe)</div>
+                      <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                        ပါဝင်ပစ္စည်း လက်ကျန်မှ နုတ်မည် — ဟင်းပွဲကိုယ်တိုင် stock မနုတ်ပါ
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => { const next = !fHasRecipe; setFHasRecipe(next); if (next) { setFIsService(false); setFBatchEnabled(false); } }}
+                      className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                      style={{ background: fHasRecipe ? 'var(--gold)' : 'var(--line-strong)' }}>
+                      <span className="absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all" style={fHasRecipe ? { left: 24 } : { left: 4 }} />
+                    </button>
+                  </div>
+                  {fHasRecipe && (
+                    <div className="space-y-2 mt-3">
+                      {fRecipe.map((row, idx) => {
+                        const ing = (allProducts || []).find(p => p.id === row.ingredientId);
+                        return (
+                          <div key={idx} className="flex gap-2 items-center">
+                            <select value={row.ingredientId} onChange={e => setFRecipe(prev => prev.map((r, n) => n === idx ? { ...r, ingredientId: e.target.value } : r))}
+                              className="flex-1 rounded-lg p-2 text-xs focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}>
+                              <option value="">ပါဝင်ပစ္စည်း ရွေးပါ</option>
+                              {(allProducts || []).filter(p => !p.isService && p.id !== editingProduct?.id).map(p => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                            <input type="number" step="0.001" min="0.001" value={row.qtyPerServing} onChange={e => setFRecipe(prev => prev.map((r, n) => n === idx ? { ...r, qtyPerServing: parseFloat(e.target.value) || 0 } : r))}
+                              className="w-24 rounded-lg p-2 font-mono text-xs focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                            <span className="text-[10px] font-bold w-10" style={{ color: 'var(--ink-light)' }}>{ing ? ing.unit : ''}</span>
+                            <button type="button" onClick={() => setFRecipe(prev => prev.filter((_, n) => n !== idx))} className="p-1.5 text-red-400"><X size={13} /></button>
+                          </div>
+                        );
+                      })}
+                      <button type="button" onClick={() => setFRecipe(prev => [...prev, { ingredientId: '', qtyPerServing: 0 }])}
+                        className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                        style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>+ ပါဝင်ပစ္စည်း ထည့်မည်</button>
+                      {fRecipe.length > 0 && (
+                        <div className="text-[10px] font-bold" style={{ color: 'var(--ink2)' }}>ခန့်မှန်း ပါဝင်ပစ္စည်းကုန်ကျငွေ (တစ်ပွဲ): {fRecipe.reduce((s, r) => s + r.qtyPerServing * (((allProducts || []).find(p => p.id === r.ingredientId)?.cost) ?? 0), 0).toLocaleString()} MMK</div>
+                      )}
+                    </div>
+                  )}
+                </div>
                 {(settings?.barcodeEnabled ?? true) && (
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဘားကုဒ်</label>
@@ -575,7 +691,7 @@ export default function InventoryPage() {
                 {!fIsService && (
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>လက်ကျန်</label>
-                  <input type="number" value={fStock} onChange={e => setFStock(e.target.value)} required={!fIsService}
+                  <input type="number" step="0.001" value={fStock} onChange={e => setFStock(e.target.value)} required={!fIsService}
                     className="w-full rounded-xl p-3 font-mono font-black focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
@@ -586,6 +702,44 @@ export default function InventoryPage() {
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
+              </div>
+
+              <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+                <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.8 }}>Modifier Groups — အရွယ် / အချို / Topping</div>
+                {fModifierGroups.map((group, gi) => (
+                  <div key={group.id} className="rounded-xl p-3 space-y-2" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
+                    <div className="flex gap-2 items-center">
+                      <input value={group.name} onChange={e => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, name: e.target.value } : g))} placeholder="Group အမည် (ဥပမာ အရွယ်)"
+                        className="flex-1 rounded-lg p-2 text-xs focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                      <button type="button" onClick={() => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, required: !g.required } : g))}
+                        className="px-2 py-1.5 rounded-lg text-[9px] font-black border"
+                        style={group.required ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>မဖြစ်မနေ</button>
+                      <button type="button" onClick={() => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, multi: !g.multi } : g))}
+                        className="px-2 py-1.5 rounded-lg text-[9px] font-black border"
+                        style={group.multi ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'transparent' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>အများရွေး</button>
+                      <button type="button" onClick={() => setFModifierGroups(prev => prev.filter((_, n) => n !== gi))} className="p-1.5 text-red-400"><X size={13} /></button>
+                    </div>
+                    {group.options.map((opt, oi) => (
+                      <div key={opt.id} className="flex gap-2 items-center">
+                        <input value={opt.name} onChange={e => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, options: g.options.map((o, m) => m === oi ? { ...o, name: e.target.value } : o) } : g))} placeholder="Option အမည်"
+                          className="flex-1 rounded-lg p-2 text-xs focus:outline-none"
+                          style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                        <input type="number" min="0" value={opt.priceDelta} onChange={e => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, options: g.options.map((o, m) => m === oi ? { ...o, priceDelta: parseFloat(e.target.value) || 0 } : o) } : g))}
+                          className="w-24 rounded-lg p-2 font-mono text-xs focus:outline-none"
+                          style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                        <span className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>MMK</span>
+                        <button type="button" onClick={() => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, options: g.options.filter((_, m) => m !== oi) } : g))} className="p-1.5 text-red-400"><X size={13} /></button>
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => setFModifierGroups(prev => prev.map((g, n) => n === gi ? { ...g, options: [...g.options, { id: 'opt_' + Date.now() + '_' + g.options.length, name: '', priceDelta: 0 }] } : g))}
+                      className="px-3 py-1.5 rounded-lg text-[10px] font-black border"
+                      style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>+ Option ထည့်မည်</button>
+                  </div>
+                ))}
+                <button type="button" onClick={() => setFModifierGroups(prev => [...prev, { id: 'grp_' + Date.now() + '_' + prev.length, name: '', required: false, multi: false, options: [{ id: 'opt_' + Date.now() + '_0', name: '', priceDelta: 0 }] }])}
+                  className="px-3 py-2 rounded-lg text-[10px] font-black border"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>+ Modifier Group ထည့်မည်</button>
               </div>
 
               {/* Pricing */}
@@ -623,6 +777,40 @@ export default function InventoryPage() {
                   {priceUnset && !priceWarn && <div className="flex items-center gap-1 mt-1.5 text-amber-600 text-xs font-bold"><AlertTriangle size={12} />ရောင်းဈေး မသတ်မှတ်ရသေးပါ</div>}
                   {!priceWarn && !priceUnset && price > 0 && cost > 0 && <div className="flex items-center gap-1 mt-1.5 text-emerald-600 text-xs font-bold"><TrendingUp size={12} />တစ်ခုရောင်းတိုင်း {(price-cost).toLocaleString()} MMK အမြတ် ({Math.round(((price-cost)/cost)*100)}%)</div>}
                 </div>
+              </div>
+
+              <div className="rounded-2xl p-4 space-y-3" style={{ background: 'var(--card2)', border: '1px solid var(--line)' }}>
+                <div className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.8 }}>ချိန်ရောင်း / တိုင်းရောင်း</div>
+                <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card)', border: '1px solid var(--line)' }}>
+                  <div>
+                    <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>ဒသမ အရေအတွက် ရောင်းမည်</div>
+                    <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>ဖွင့်ထားလျှင် Batch ဖြင့် ရောင်းမရပါ</div>
+                  </div>
+                  <button type="button" onClick={() => { const next = !fAllowDecimal; setFAllowDecimal(next); if (next) setFBatchEnabled(false); }}
+                    className="w-11 h-6 rounded-full transition-colors relative shrink-0"
+                    style={{ background: fAllowDecimal ? 'var(--gold)' : 'var(--line-strong)' }}>
+                    <span className="absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all" style={fAllowDecimal ? { left: 24 } : { left: 4 }} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--ink-light)' }}>ရောင်းယူနစ်</label>
+                    <input value={fSellUnit} onChange={e => setFSellUnit(e.target.value)} placeholder="ပြည် / ပိဿာ / ပေ"
+                      className="w-full rounded-xl p-2.5 text-xs focus:outline-none"
+                      style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  </div>
+                  <div>
+                    <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--ink-light)' }}>1 ရောင်းယူနစ် = ? အခြေယူနစ်</label>
+                    <input type="number" step="0.0001" min="0" value={fBasePerSellUnit} onChange={e => setFBasePerSellUnit(e.target.value)} placeholder="0.0625"
+                      className="w-full rounded-xl p-2.5 font-mono text-xs focus:outline-none"
+                      style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  </div>
+                </div>
+                {fSellUnit.trim() !== '' && (parseFloat(fBasePerSellUnit) || 0) > 0 && (
+                  <div className="rounded-lg px-3 py-2 text-[10px] font-bold" style={{ background: 'var(--gold-dim)', color: 'var(--gold)' }}>
+                    1 {fSellUnit} = {fBasePerSellUnit} {fUnit || 'ခု'} · လက်ကျန် {formatQty(parseFloat(fStock) || 0)} {fUnit || 'ခု'} = {formatQty((parseFloat(fStock) || 0) / parseFloat(fBasePerSellUnit))} {fSellUnit}
+                  </div>
+                )}
               </div>
 
               <div className="flex gap-3 pt-1">

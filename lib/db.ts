@@ -1,5 +1,78 @@
 import Dexie, { type Table } from 'dexie';
 
+// One ingredient line of a dish's recipe. qtyPerServing is in the INGREDIENT's
+// BASE (stock) unit — see §B.3. No nested recipes: an ingredient must not
+// itself carry a recipe (enforced at save, §B.4).
+export interface RecipeLine {
+  ingredientId: string;
+  qtyPerServing: number; // > 0, up to 3 decimals
+}
+
+export interface ModifierOption {
+  id: string;            // stable, e.g. opt_<Date.now()> created in the editor
+  name: string;
+  priceDelta: number;    // MMK added per line unit; may be 0; must not be negative in 2.1
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;          // e.g. "အရွယ်", "အချို", "Topping"
+  required: boolean;     // true = a choice is mandatory before the dish can be added
+  multi: boolean;        // true = several options may be chosen; false = at most one
+  options: ModifierOption[];
+}
+
+// One option the customer actually chose, snapshotted on the sale line.
+export interface SelectedModifier {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  optionName: string;
+  priceDelta: number;
+}
+
+// Area (sq-ft) labour snapshot. Service lines only in 2.1 (§G.4).
+export interface AreaPricing {
+  widthFt: number;       // > 0, up to 2 decimals
+  lengthFt: number;      // > 0, up to 2 decimals
+  ratePerSqFt: number;   // MMK per sq ft, > 0
+  sqFt: number;          // widthFt * lengthFt, rounded to 2 decimals, stored for the receipt
+}
+
+export interface DiningTable {
+  id?: number;
+  name: string;          // e.g. "Table 1", "A1" — unique per shop (enforced at save)
+  capacity?: number;
+  active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Quotation {
+  id?: number;
+  quoteNo: string;       // "QT-yyyyMMddHHmmss", see §H.1
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  items: SaleItem[];     // full snapshot: modifiers, isGift, area, recipeSnapshot
+  subtotal: number;
+  discountAmount: number;
+  discountType: 'fixed' | 'percent';
+  discountValue: number;
+  taxAmount?: number;
+  total: number;
+  tableId?: number;
+  tableName?: string;
+  orderType?: 'dine-in' | 'takeaway' | 'delivery';
+  validUntil: number;    // unix ms; default = createdAt + 7 days (§H.4, DQ-H1)
+  status: 'draft' | 'sent' | 'accepted' | 'expired' | 'converted';
+  notes?: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+  convertedSaleId?: string;
+}
+
 export interface Product {
   id?: string;
   name: string;
@@ -22,6 +95,12 @@ export interface Product {
   batchSize?: number;          // 1 Batch = batchSize pcs (e.g. 12 for dozen)
   batchUnit?: string;          // Batch unit name (e.g. 'Dozen', 'Box', 'Pack')
   batchPrice?: number;         // Batch ရောင်းဈေး (optional, auto-calc if not set)
+  recipe?: RecipeLine[];            // present + non-empty = "dish with recipe" (§B)
+  modifierGroups?: ModifierGroup[]; // embedded on the product (§C.5)
+  allowDecimal?: boolean;           // weighed / measured-length selling (§G.1)
+  sellUnit?: string;                // e.g. "pyi", "ft", "yard" (§G.2)
+  basePerSellUnit?: number;         // base units per 1 sell unit, > 0 (§G.2)
+  labourRatePerSqFt?: number;       // optional default rate, service products only (§G.4)
   updatedAt: number;
 }
 
@@ -132,6 +211,9 @@ export interface Sale {
   pointsEarned: number;
   pointsRedeemed: number;
   returnedItems?: Record<string, number>;
+  tableId?: number;
+  tableName?: string;
+  orderType?: 'dine-in' | 'takeaway' | 'delivery';
   paymentMethod: 'cash' | 'kpay' | 'card';
   kpayPhone?: string;          // KPay ဖုန်းနံပါတ်
   createdAt: number;
@@ -151,6 +233,11 @@ export interface SaleItem {
   isBatch?: boolean;       // true = selling by batch/package
   batchSize?: number;      // how many pcs per batch
   batchUnit?: string;      // e.g. 'Dozen'
+  lineKey?: string;                 // cart-line identity (§C.2); plain lines: == productId
+  basePrice?: number;               // dish base price before modifier deltas (§C.3)
+  modifiers?: SelectedModifier[];   // chosen options, snapshot at sale time
+  recipeSnapshot?: RecipeLine[];    // recipe as it was at sale time (§B.6)
+  area?: AreaPricing;               // service-labour lines only (§G.4)
 }
 
 export interface InventoryVoucher {
@@ -280,9 +367,13 @@ export class PosDatabase extends Dexie {
   cashSessions!: Table<CashSession>;
   assets!: Table<Asset>;
   assetRepairs!: Table<AssetRepair>;
+  diningTables!: Table<DiningTable>;
+  quotations!: Table<Quotation>;
 
   constructor() {
-    super('OldTownPOS');
+    // Renamed in v2.1; pre-2.1 data is copied once at boot (see
+    // lib/migrate-db.ts and the AppLayout gate).
+    super('STShopMx');
 
     this.version(3).stores({
       products: '++id, barcode, name, category, updatedAt',
@@ -375,6 +466,28 @@ export class PosDatabase extends Dexie {
       cashSessions: '++id, openedAt, closedAt',
       assets: '++id, category, condition, createdAt',
       assetRepairs: '++id, assetId, createdAt',
+    });
+
+    this.version(9).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
     });
   }
 }

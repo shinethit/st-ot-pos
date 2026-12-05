@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { db, type Product, type VoucherItem, type InventoryVoucher } from '@/lib/db';
+import { roundQty } from '@/lib/stock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Search, Trash2, X, CheckCircle2, Camera, ImagePlus, Eye } from 'lucide-react';
 import { format } from 'date-fns';
@@ -177,7 +178,7 @@ export default function VouchersPage() {
     if (!confirm(`ဘောင်ချာ "${voucher.voucherNo}" ကို ဖျက်မည်လား?\nStock ကို ပြန်နုတ်မည်ဖြစ်သည်။`)) return;
     for (const item of voucher.items) {
       const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, { stock: Math.max(0, p.stock - item.quantity) });
+      if (p) await db.products.update(item.productId, { stock: Math.max(0, roundQty(p.stock - item.quantity)) });
     }
     await db.vouchers.delete(voucher.id!);
   };
@@ -207,7 +208,7 @@ export default function VouchersPage() {
     for (const item of voucherItems) {
       const p = await db.products.get(item.productId);
       if (p) await db.products.update(item.productId, {
-        stock: p.stock + item.quantity,
+        stock: roundQty(p.stock + item.quantity),
         cost: item.purchasePrice,
         lastPurchasePrice: item.purchasePrice,
         updatedAt: now,
@@ -425,8 +426,8 @@ export default function VouchersPage() {
                       className="grid grid-cols-[1fr_80px_110px_90px_40px] gap-3 px-4 py-3 items-center border-b"
                       style={{ borderColor: 'var(--line)' }}>
                       <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{item.name}</div>
-                      <input type="number" value={item.quantity}
-                        onChange={e => updateItem(item.productId, 'quantity', parseInt(e.target.value) || 0)}
+                      <input type="number" step="0.001" value={item.quantity}
+                        onChange={e => updateItem(item.productId, 'quantity', roundQty(parseFloat(e.target.value)) || 0)}
                         className="w-full rounded-lg p-2 text-sm font-mono font-black focus:outline-none"
                         style={{ background: 'var(--card2)', color: 'var(--ink)' }} />
                       <input type="number" value={item.purchasePrice}

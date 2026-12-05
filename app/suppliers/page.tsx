@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type Supplier, type PurchaseOrder } from '@/lib/db';
+import { roundQty } from '@/lib/stock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Search, Edit2, Trash2, X, Phone, MapPin, FileText, ShoppingBag, ChevronDown, ChevronUp, Check } from 'lucide-react';
 import { format } from 'date-fns';
@@ -110,7 +111,7 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
       const p = await db.products.get(item.productId);
       if (p) {
         await db.products.update(item.productId, {
-          stock: p.stock + item.qty,
+          stock: roundQty(p.stock + item.qty),
           lastPurchasePrice: item.costPerUnit,
           cost: item.costPerUnit,
           updatedAt: Date.now(),
@@ -179,8 +180,8 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
                 <div className="flex gap-2">
                   <div className="flex-1">
                     <label className="text-[8px] uppercase font-black opacity-40">အရေအတွက်</label>
-                    <input type="number" min="1" value={item.qty}
-                      onChange={e => setItems(prev => prev.map((i, n) => n === idx ? { ...i, qty: parseInt(e.target.value) || 1 } : i))}
+                    <input type="number" min="0.001" step="0.001" value={item.qty}
+                      onChange={e => setItems(prev => prev.map((i, n) => n === idx ? { ...i, qty: roundQty(parseFloat(e.target.value)) || 1 } : i))}
                       className="w-full rounded-lg p-2 text-sm font-mono font-black focus:outline-none mt-0.5"
                       style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                   </div>

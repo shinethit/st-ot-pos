@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard, ShoppingCart, Package, BarChart3,
   Settings, RefreshCw, Database, Users, DollarSign,
-  LogOut, AlertCircle, X, BookOpen, RotateCcw,
+  LogOut, AlertCircle, X, BookOpen, RotateCcw, FileText,
   Truck, Wallet, Hammer,
 } from 'lucide-react';
 import { useSync } from '@/hooks/use-sync';
@@ -30,6 +30,7 @@ const NAV = [
       { name_my: 'ပစ္စည်းစာရင်း', href: '/inventory', icon: Package, shortcut: 'F2' },
       { name_my: 'ပစ္စည်းအဝင် VR', href: '/vouchers', icon: Database, shortcut: null, perm: 'edit_inventory' },
       { name_my: 'Return / Refund', href: '/returns', icon: RotateCcw, shortcut: 'F7', perm: 'pos' },
+      { name_my: 'ဈေးနှုန်းစာရင်း', href: '/quotations', icon: FileText, shortcut: null, perm: 'pos' },
       { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null, perm: 'edit_inventory' },
       { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null, perm: 'edit_inventory' },
     ],

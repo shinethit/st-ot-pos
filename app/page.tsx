@@ -2,6 +2,7 @@
 
 import React, { useMemo } from 'react';
 import { db } from '@/lib/db';
+import { formatQty } from '@/lib/stock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Warehouse,
   TrendingUp, ShoppingBag, Users, AlertTriangle,
@@ -213,7 +214,7 @@ export default function Dashboard() {
             <div className="flex-1 min-w-0">
               <span className="text-xs font-black text-amber-700">Critical stock ({`≤${CRITICAL_STOCK_THRESHOLD}`}) — {stockAlerts.critical.length} မျိုး — </span>
               <span className="text-xs text-amber-600 truncate">
-                {stockAlerts.critical.map(p => `${p.name} (${p.stock})`).slice(0, 3).join(', ')}
+                {stockAlerts.critical.map(p => `${p.name} (${formatQty(p.stock)})`).slice(0, 3).join(', ')}
               </span>
             </div>
             <ChevronRight size={14} className="text-amber-400 shrink-0" />
@@ -249,7 +250,7 @@ export default function Dashboard() {
                 <div key={p.id} className="flex items-center justify-between px-4 py-2.5">
                   <div>
                     <span className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{p.name}</span>
-                    <span className="text-[9px] font-mono ml-2" style={{ color: 'var(--ink-light)' }}>stock: {p.stock}</span>
+                    <span className="text-[9px] font-mono ml-2" style={{ color: 'var(--ink-light)' }}>stock: {formatQty(p.stock)}</span>
                   </div>
                   <span className={`text-[9px] font-black px-2 py-0.5 rounded-full ${expired ? 'bg-red-100 text-red-700' : days <= 7 ? 'bg-red-50 text-red-600' : days <= 14 ? 'bg-orange-50 text-orange-600' : 'bg-amber-50 text-amber-600'}`}>
                     {expired ? `${Math.abs(days)}ရက် ကျော်ပြီ` : days === 0 ? 'ယနေ့ ကုန်မည်' : `${days}ရက် ကျန်`}
@@ -402,7 +403,7 @@ export default function Dashboard() {
                     product.stock === 0 ? 'text-red-600' :
                     product.stock <= CRITICAL_STOCK_THRESHOLD ? 'text-orange-500' : 'text-amber-500'
                   }`}>
-                    {product.stock === 0 ? 'ကုန်ဆုံး' : `${product.stock} ခုကျန်`}
+                    {product.stock === 0 ? 'ကုန်ဆုံး' : `${formatQty(product.stock)} ခုကျန်`}
                   </span>
                   <span className="text-[8px] opacity-30 font-black uppercase">{product.category}</span>
                 </div>

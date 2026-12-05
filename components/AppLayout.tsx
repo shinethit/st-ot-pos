@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { migrateLegacyDatabase } from '@/lib/migrate-db';
 import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
 import { useAuth, AuthProvider } from '@/hooks/use-auth';
@@ -70,6 +71,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     '/expenses':  'manage_expenses',
     '/customers': 'pos',
     '/returns':   'pos',
+    '/quotations':'pos',
     '/cash':      'view_reports',
     '/settings':  'manage_users',
   };
@@ -184,7 +186,36 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
   );
 }
 
+// One-time database move (v2.1): the Dexie database was renamed.
+// migrateLegacyDatabase copies pre-2.1 data into the new database
+// and resolves only after the copy is verified (or after a safe
+// skip/failure — the app always boots). It runs here, before
+// AuthProvider, PWAManifest or AppLayoutInner mount, because every
+// database query in the app lives below this component: AuthProvider
+// touches the database in an effect, PWAManifest in a live query,
+// and AppLayoutInner in live queries. No db.* query can run before
+// this gate resolves, so the copy never runs inside a Dexie
+// version-upgrade transaction and never races a live query.
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const [dbReady, setDbReady] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    migrateLegacyDatabase().then(() => { if (!cancelled) setDbReady(true); });
+    return () => { cancelled = true; };
+  }, []);
+  if (!dbReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center"
+        style={{ backgroundColor: 'var(--sidebar-bg)' }}>
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-2 rounded-full animate-spin"
+            style={{ borderColor: 'var(--gold-dim)', borderTopColor: 'var(--gold)' }} />
+          <p className="text-xs font-bold uppercase tracking-widest"
+            style={{ color: 'rgba(197,162,74,0.5)' }}>Loading...</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <AuthProvider>
       <PWAManifest />

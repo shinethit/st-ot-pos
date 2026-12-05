@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { db, type Sale } from '@/lib/db';
+import { db, type Sale, type SaleItem, type Product } from '@/lib/db';
+import { roundQty, formatQty, expandDeductions } from '@/lib/stock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
 import { RotateCcw, Search, X, AlertTriangle, CheckCircle, Trash2 } from 'lucide-react';
@@ -21,6 +22,12 @@ export default function ReturnsPage() {
   const [restockItems, setRestockItems] = useState(true);
   const [done, setDone] = useState(false);
   const [refundAmount, setRefundAmount] = useState(0);
+
+  const allProducts = useLiveQuery(() => db.products.toArray());
+
+  // Line identity (v2.1 §C.2): plain lines keep lineKey == productId,
+  // so pre-2.1 records stay valid; modified lines use the stored lineKey.
+  const lineKeyOf = (item: SaleItem): string => item.lineKey ?? item.productId;
 
   const recentSales = useLiveQuery(() =>
     db.sales.where('createdAt').aboveOrEqual(Date.now() - 30 * 24 * 60 * 60 * 1000).reverse().toArray()
@@ -44,7 +51,7 @@ export default function ReturnsPage() {
   const openReturn = (sale: Sale) => {
     setSelectedSale(sale);
     const defaults: Record<string, number> = {};
-    sale.items.forEach(i => { defaults[i.productId] = Math.max(0, i.quantity - ((sale.returnedItems ?? {})[i.productId] || 0)); });
+    sale.items.forEach(i => { defaults[lineKeyOf(i)] = Math.max(0, i.quantity - ((sale.returnedItems ?? {})[lineKeyOf(i)] || 0)); });
     setReturnItems(defaults);
     setReturnReason('');
     setDone(false);
@@ -62,30 +69,32 @@ export default function ReturnsPage() {
   const calcRefund = (items: Record<string, number>) => {
     if (!selectedSale) return 0;
     const ratio = selectedSale.items.reduce((s, item) => {
-      return s + ((item.price - item.discountAmount) * (items[item.productId] || 0));
+      return s + ((item.price - item.discountAmount) * (items[lineKeyOf(item)] || 0));
     }, 0);
     const discountRatio = selectedSale.subtotal > 0 ? selectedSale.total / selectedSale.subtotal : 1;
     return Math.round(ratio * discountRatio);
   };
 
-  const updateReturnQty = (productId: string, qty: number) => {
-    const original = selectedSale?.items.find(i => i.productId === productId);
-    const already = (selectedSale?.returnedItems ?? {})[productId] || 0;
+  const updateReturnQty = (lineKey: string, qty: number) => {
+    const original = selectedSale?.items.find(i => lineKeyOf(i) === lineKey);
+    const already = (selectedSale?.returnedItems ?? {})[lineKey] || 0;
     const remaining = Math.max(0, (original?.quantity || 0) - already);
-    const next = { ...returnItems, [productId]: Math.min(remaining, Math.max(0, qty)) };
+    const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, roundQty(qty))) };
     setReturnItems(next);
     setRefundAmount(calcRefund(next));
   };
 
   // မှားရောင်းမိတာ — ဘောင်ချာ လုံးဝဖျက်မည်
   const handleDeleteSale = async (sale: Sale) => {
-    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock ပြန်တိုးပေးမည်`)) return;
-    for (const item of sale.items) {
-      if (item.productId.startsWith('svc_')) continue;
-      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-      const pcs = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
-      const p = await db.products.get(realProductId);
-      if (p) await db.products.update(realProductId, { stock: p.stock + pcs });
+    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်။ Return တွင် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ။`)) return;
+    // Delete restores BOTH own stock and recipe ingredients (§B.8
+    // asymmetry: a partial return does NOT restore ingredients).
+    // Lines with a recipeSnapshot expand the snapshot; lines without
+    // one (pre-2.1 sales) take the own-stock path.
+    const needs = expandDeductions(sale.items, (id: string) => allProducts?.find((p: Product) => p.id === id));
+    for (const need of needs) {
+      const p = await db.products.get(need.productId);
+      if (p && !p.isService) await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) });
     }
     if (sale.customerId) {
       const cust = await db.customers.get(sale.customerId);
@@ -99,19 +108,19 @@ export default function ReturnsPage() {
 
   const handleReturn = async () => {
     if (!selectedSale?.id) return;
-    // Cap each item at the not-yet-returned quantity.
+    // Cap each line at the not-yet-returned quantity, keyed by lineKey.
     const cappedReturnItems: Record<string, number> = {};
     selectedSale.items.forEach(i => {
-      const already = (selectedSale.returnedItems ?? {})[i.productId] || 0;
-      cappedReturnItems[i.productId] = Math.min(returnItems[i.productId] || 0, Math.max(0, i.quantity - already));
+      const already = (selectedSale.returnedItems ?? {})[lineKeyOf(i)] || 0;
+      cappedReturnItems[lineKeyOf(i)] = Math.min(returnItems[lineKeyOf(i)] || 0, Math.max(0, i.quantity - already));
     });
     const totalQty = Object.values(cappedReturnItems).reduce((s, q) => s + q, 0);
     if (totalQty === 0) return alert('ပြန်ပေးသည့် ပစ္စည်း မရွေးရသေးပါ');
     const cappedRefund = calcRefund(cappedReturnItems);
 
     const returnSaleItems = selectedSale.items
-      .filter(i => (cappedReturnItems[i.productId] || 0) > 0)
-      .map(i => ({ ...i, quantity: cappedReturnItems[i.productId] }));
+      .filter(i => (cappedReturnItems[lineKeyOf(i)] || 0) > 0)
+      .map(i => ({ ...i, quantity: cappedReturnItems[lineKeyOf(i)] }));
 
     await db.sales.add({
       ...selectedSale, id: undefined, returnedItems: undefined,
@@ -125,17 +134,24 @@ export default function ReturnsPage() {
 
     const mergedReturnedItems: Record<string, number> = { ...(selectedSale.returnedItems ?? {}) };
     selectedSale.items.forEach(i => {
-      mergedReturnedItems[i.productId] = ((selectedSale.returnedItems ?? {})[i.productId] || 0) + (cappedReturnItems[i.productId] || 0);
+      mergedReturnedItems[lineKeyOf(i)] = ((selectedSale.returnedItems ?? {})[lineKeyOf(i)] || 0) + (cappedReturnItems[lineKeyOf(i)] || 0);
     });
     await db.sales.update(selectedSale.id, { returnedItems: mergedReturnedItems });
 
     if (restockItems) {
+      // No ingredient restore on a partial return (§B.8): lines with a
+      // recipeSnapshot are skipped entirely; only own-stock lines
+      // restock, with the §G.2 conversion factor and roundQty.
       for (const item of returnSaleItems) {
         if (item.productId.startsWith('svc_')) continue;
+        if ((item.recipeSnapshot ?? []).length > 0) continue;
         const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-        const pcs = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
         const p = await db.products.get(realProductId);
-        if (p) await db.products.update(realProductId, { stock: p.stock + pcs });
+        if (!p || p.isService) continue;
+        const factor = item.isBatch
+          ? (item.batchSize ?? 1)
+          : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
+        await db.products.update(realProductId, { stock: roundQty(p.stock + item.quantity * factor) });
       }
     }
 
@@ -227,7 +243,7 @@ export default function ReturnsPage() {
                   {canDeleteSales && (
                   <button onClick={() => handleDeleteSale(sale)}
                     className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all"
-                    title="မှားရောင်းမိ — လုံးဝဖျက်မည်">
+                    title="မှားရောင်းမိ — လုံးဝဖျက်မည်။ Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်">
                     <Trash2 size={14} />
                   </button>
                   )}
@@ -254,21 +270,42 @@ export default function ReturnsPage() {
 
                 <div className="rounded-2xl p-4 mb-4 space-y-3" style={{ background: 'var(--card2)' }}>
                   <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>ပြန်ပေးမည့် ပစ္စည်းများ</div>
-                  {selectedSale.items.map(item => (
-                    <div key={item.productId} className="flex items-center justify-between gap-3">
+                  {selectedSale.items.map(item => {
+                    const key = lineKeyOf(item);
+                    const already = (selectedSale.returnedItems ?? {})[key] || 0;
+                    const remaining = Math.max(0, item.quantity - already);
+                    const product = allProducts?.find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
+                    const isDecimalLine = !item.isBatch && !item.area && !!product?.allowDecimal;
+                    const step = isDecimalLine ? 0.5 : 1;
+                    return (
+                    <div key={key} className="flex items-center justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-bold truncate" style={{ color: 'var(--ink)' }}>{item.name}</div>
-                        <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{item.price.toLocaleString()} × {item.quantity}</div>
+                        {(item.modifiers ?? []).length > 0 && (
+                          <div className="text-[9px] truncate" style={{ color: 'var(--ink-light)' }}>{item.modifiers!.map(m => m.optionName).join(', ')}</div>
+                        )}
+                        {item.area && (
+                          <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{item.area.widthFt} ft × {item.area.lengthFt} ft = {item.area.sqFt} sq ft @ {item.area.ratePerSqFt}/sq ft</div>
+                        )}
+                        <div className="text-[9px] font-mono" style={{ color: 'var(--ink-light)' }}>{item.price.toLocaleString()} × {formatQty(item.quantity)}{already > 0 ? ' · ပြန်ပြီး ' + formatQty(already) : ''}</div>
                       </div>
                       <div className="flex items-center gap-1 rounded-xl px-2 py-1 border" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
-                        <button onClick={() => updateReturnQty(item.productId, Math.max(0, (returnItems[item.productId] || 0) - 1))}
+                        <button onClick={() => updateReturnQty(key, Math.max(0, roundQty((returnItems[key] || 0) - step)))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>−</button>
-                        <span className="w-5 text-center font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{returnItems[item.productId] || 0}</span>
-                        <button onClick={() => updateReturnQty(item.productId, Math.min(Math.max(0, item.quantity - ((selectedSale.returnedItems ?? {})[item.productId] || 0)), (returnItems[item.productId] || 0) + 1))}
+                        {isDecimalLine ? (
+                          <input type="number" step="0.001" inputMode="decimal" value={returnItems[key] || 0}
+                            onChange={e => updateReturnQty(key, parseFloat(e.target.value) || 0)}
+                            className="w-14 text-center font-mono font-black text-sm focus:outline-none bg-transparent"
+                            style={{ color: 'var(--ink)' }} />
+                        ) : (
+                          <span className="w-5 text-center font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{returnItems[key] || 0}</span>
+                        )}
+                        <button onClick={() => updateReturnQty(key, Math.min(remaining, roundQty((returnItems[key] || 0) + step)))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>+</button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="rounded-2xl p-4 mb-4 flex justify-between items-center bg-red-50">
@@ -288,6 +325,9 @@ export default function ReturnsPage() {
                     <div>
                       <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>Stock ပြန်ထည့်မည်</div>
                       <div className="text-[9px] font-bold" style={{ color: 'var(--ink-light)' }}>ပြန်ပေးသည့် ပစ္စည်းကို လက်ကျန်ထဲ ပြန်ထည့်မည်</div>
+                      {selectedSale.items.some(i => (i.recipeSnapshot ?? []).length > 0) && (
+                        <div className="text-[9px] font-bold text-amber-700">ချက်ပြီးသား ဟင်းပွဲအတွက် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ</div>
+                      )}
                     </div>
                     <button onClick={() => setRestockItems(v => !v)}
                       className="w-11 h-6 rounded-full transition-colors relative shrink-0"

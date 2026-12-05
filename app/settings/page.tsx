@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  db, type User, type AppSettings, hashPin,
+  db, type User, type AppSettings, type DiningTable, hashPin,
   getSettings, saveSettings, DEFAULT_SETTINGS,
 } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -183,6 +183,45 @@ export default function SettingsPage() {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const users = useLiveQuery(() => db.users.toArray());
+
+  // Dining tables (v2.1 §D.2): name unique among ACTIVE tables.
+  const diningTablesAll = useLiveQuery(() => db.diningTables.toArray());
+  const [tableNameInput, setTableNameInput] = useState('');
+  const [tableCapacityInput, setTableCapacityInput] = useState('');
+  const [editingTable, setEditingTable] = useState<DiningTable | null>(null);
+  const [isTableModalOpen, setIsTableModalOpen] = useState(false);
+
+  const openTableModal = (table?: DiningTable) => {
+    setEditingTable(table ?? null);
+    setTableNameInput(table?.name ?? '');
+    setTableCapacityInput(table?.capacity ? String(table.capacity) : '');
+    setIsTableModalOpen(true);
+  };
+
+  const saveTable = async () => {
+    const name = tableNameInput.trim();
+    if (!name) { alert('စားပွဲအမည် ဖြည့်ပါ'); return; }
+    const clash = (diningTablesAll ?? []).find(t => t.active && t.name.toLowerCase() === name.toLowerCase() && t.id !== editingTable?.id);
+    if (clash) { alert('"' + clash.name + '" ဟူသော စားပွဲအမည် ရှိနေပြီးဖြစ်သည်။'); return; }
+    const parsed = parseFloat(tableCapacityInput);
+    const capacity = tableCapacityInput.trim() === '' || !(parsed > 0) ? undefined : Math.floor(parsed);
+    const now = Date.now();
+    if (editingTable?.id) {
+      await db.diningTables.update(editingTable.id, { name, capacity, updatedAt: now });
+    } else {
+      await db.diningTables.add({ name, capacity, active: true, createdAt: now, updatedAt: now });
+    }
+    setIsTableModalOpen(false);
+    setEditingTable(null);
+  };
+
+  const toggleTableActive = async (table: DiningTable) => {
+    if (!table.active) {
+      const clash = (diningTablesAll ?? []).find(t => t.active && t.name.toLowerCase() === table.name.toLowerCase() && t.id !== table.id);
+      if (clash) { alert('"' + clash.name + '" ဟူသော စားပွဲအမည် ရှိနေပြီးဖြစ်သည်။'); return; }
+    }
+    await db.diningTables.update(table.id!, { active: !table.active, updatedAt: Date.now() });
+  };
 
   const fetchVersionInfo = async (): Promise<VersionInfo | null> => {
     const controller = new AbortController();
@@ -441,6 +480,52 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           <Printer size={14} /> ပြေစာ Preview ကြည့်မည်
         </button>
       </Section>
+
+      {/* 3a. Dining Tables */}
+      <Section icon={<Store size={18} />} title="စားပွဲ">
+        <div className="space-y-2">
+          {(diningTablesAll ?? []).length === 0 && (
+            <p className="text-xs font-bold text-[#2C2420]/50">စားပွဲ မရှိသေးပါ — အသစ်ထည့်ပါ။</p>
+          )}
+          {(diningTablesAll ?? []).map(t => (
+            <div key={t.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#2C2420]/5">
+              <div className="min-w-0">
+                <div className="font-black text-sm text-[#2C2420]">{t.name}</div>
+                <div className="text-[9px] font-bold opacity-50">{t.capacity != null ? 'လူ ' + t.capacity + ' ယောက်' : 'လူဦးရေ မသတ်မှတ်ထား'}{t.active ? '' : ' · အသုံးမပြုပါ'}</div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button onClick={() => openTableModal(t)} className="p-2 rounded-lg hover:bg-white text-[#2C2420]/60" title="ပြင်ဆင်မည်"><Edit2 size={14} /></button>
+                <button onClick={() => toggleTableActive(t)} className="px-3 py-2 rounded-lg text-[10px] font-black bg-white text-[#2C2420]/70">
+                  {t.active ? 'ပိတ်မည်' : 'ဖွင့်မည်'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <button onClick={() => openTableModal()}
+          className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs border-2 border-dashed border-[#2C2420]/15 text-[#2C2420]/50 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors flex items-center justify-center gap-2">
+          <Plus size={14} /> စားပွဲ အသစ်ထည့်မည်
+        </button>
+      </Section>
+
+      <Modal open={isTableModalOpen} onClose={() => { setIsTableModalOpen(false); setEditingTable(null); }}>
+        <div className="space-y-4">
+          <h2 className="font-display italic text-xl text-[#2C2420]">{editingTable ? 'စားပွဲ ပြင်ဆင်မည်' : 'စားပွဲ အသစ်ထည့်မည်'}</h2>
+          <Field label="စားပွဲအမည် (မဖြစ်မနေ)">
+            <input className={inp} value={tableNameInput} onChange={e => setTableNameInput(e.target.value)} placeholder="ဥပမာ Table 1" />
+          </Field>
+          <Field label="လူဦးရေ (မဖြစ်မနေ မဟုတ်)">
+            <input className={inp} type="number" min="1" step="1" value={tableCapacityInput} onChange={e => setTableCapacityInput(e.target.value)} placeholder="ဥပမာ 4" />
+          </Field>
+          <div className="flex gap-3">
+            <button onClick={() => { setIsTableModalOpen(false); setEditingTable(null); }}
+              className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs border"
+              style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
+            <button onClick={saveTable}
+              className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs bg-[#2C2420] text-[#FDFCF8]">သိမ်းမည်</button>
+          </div>
+        </div>
+      </Modal>
 
       {/* 3b. Pricing & Tax */}
       <Section icon={<TrendingUp size={18} />} title="ဈေးနှုန်းနှင့် အခွန် သတ်မှတ်ချက်">

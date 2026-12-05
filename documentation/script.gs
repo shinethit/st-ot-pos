@@ -70,6 +70,6 @@ function syncSales(sales) {
 }
 
 function doGet(e) {
-  return ContentService.createTextOutput("OldTown POS Sync Service is Online.")
+  return ContentService.createTextOutput("Shine Thit Shop Management Sync Service is Online.")
     .setMimeType(ContentService.MimeType.TEXT);
 }
