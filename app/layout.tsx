@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Noto_Serif, JetBrains_Mono, Playfair_Display } from 'next/font/google';
 import './globals.css';
 import AppLayout from '@/components/AppLayout';
+import UpdateChecker from '@/components/UpdateChecker';
 
 // Body font — Noto Serif for latin, Pyidaungsu for Myanmar (loaded via CSS)
 const notoSerif = Noto_Serif({
@@ -24,13 +25,13 @@ const display = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: 'Shine Thit POS',
+  title: 'Shine Thit Shop Management',
   description: 'ဆိုင်စီမံခန့်ခွဲမှု စနစ် — Offline-first, cloud-synced.',
   manifest: '/api/manifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'ST POS',
+    title: 'ST SMx',
   },
   other: {
     'mobile-web-app-capable': 'yes',
@@ -49,6 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AppLayout>
           {children}
         </AppLayout>
+        <UpdateChecker />
       </body>
     </html>
   );

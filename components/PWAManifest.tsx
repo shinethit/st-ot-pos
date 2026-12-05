@@ -51,65 +51,26 @@ export default function PWAManifest() {
   useEffect(() => {
     if (settings === undefined) return;
 
-    const shopName = settings?.shopName || 'Shine Thit POS';
+    const shopName = settings?.shopName || 'Shine Thit Shop Management';
     const shortName = shopName.length > 12 ? shopName.slice(0, 12) : shopName;
-    const logoBase64 = settings?.shopLogo || undefined;
 
-    async function apply() {
-      const [blob192, blob512] = await Promise.all([
-        makeIconBlob(192, logoBase64, shopName),
-        makeIconBlob(512, logoBase64, shopName),
-      ]);
+    document.title = shopName;
 
-      const icon192url = URL.createObjectURL(blob192);
-      const icon512url = URL.createObjectURL(blob512);
-
-      const manifest = {
-        name: shopName,
-        short_name: shortName,
-        description: 'ဆိုင်စီမံခန့်ခွဲမှု စနစ်',
-        start_url: '/',
-        display: 'standalone',
-        background_color: '#F9F6F0',
-        theme_color: '#2D1B4E',
-        orientation: 'portrait-primary',
-        icons: [
-          { src: icon192url, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-          { src: icon512url, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
-        ],
-      };
-
-      const mBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
-      const manifestUrl = URL.createObjectURL(mBlob);
-
-      let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'manifest';
-        document.head.appendChild(link);
-      }
-      link.href = manifestUrl;
-
-      document.title = shopName;
-
-      let appleMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
-      if (!appleMeta) {
-        appleMeta = document.createElement('meta');
-        appleMeta.name = 'apple-mobile-web-app-title';
-        document.head.appendChild(appleMeta);
-      }
-      appleMeta.content = shortName;
-
-      let appleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-      if (!appleIcon) {
-        appleIcon = document.createElement('link');
-        appleIcon.rel = 'apple-touch-icon';
-        document.head.appendChild(appleIcon);
-      }
-      appleIcon.href = icon192url;
+    let appleMeta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    if (!appleMeta) {
+      appleMeta = document.createElement('meta');
+      appleMeta.name = 'apple-mobile-web-app-title';
+      document.head.appendChild(appleMeta);
     }
+    appleMeta.content = shortName;
 
-    apply();
+    let appleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (!appleIcon) {
+      appleIcon = document.createElement('link');
+      appleIcon.rel = 'apple-touch-icon';
+      document.head.appendChild(appleIcon);
+    }
+    appleIcon.href = '/icons/icon-192.png';
   }, [settings?.shopName, settings?.shopLogo]);
 
   return null; // renders nothing

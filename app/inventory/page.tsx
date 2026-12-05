@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { db, type Product } from '@/lib/db';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { useAuth } from '@/hooks/use-auth';
 import { Plus, Search, Edit2, Trash2, AlertCircle, X, TrendingUp, AlertTriangle, Camera, ImagePlus, SlidersHorizontal, MinusCircle } from 'lucide-react';
 import { format, differenceInDays, isPast, isValid } from 'date-fns';
 
@@ -175,6 +176,12 @@ function ExpiryBadge({ ts }: { ts?: number }) {
 
 // ── Main Page ────────────────────────────────────────────────
 export default function InventoryPage() {
+  const { session } = useAuth();
+  const userRecord = useLiveQuery(
+    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    [session?.userId]
+  );
+  const canViewCosts = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('view_costs');
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -202,11 +209,20 @@ export default function InventoryPage() {
   const settings = useLiveQuery(() => db.settings.toCollection().first());
   const globalMarkup = settings?.globalMarkupPct ?? 30;
 
+  const nextSku = () => {
+    let max = 0;
+    for (const p of allProducts || []) {
+      const m = /^SKU-(\d+)$/.exec(p.sku ?? '');
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    }
+    return 'SKU-' + String(max + 1).padStart(4, '0');
+  };
+
   const filteredProducts = React.useMemo(() => {
     const products = allProducts || [];
     if (!search) return products;
     const s = search.toLowerCase();
-    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s));
+    return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s) || (p.sku ?? '').toLowerCase().includes(s));
   }, [allProducts, search]);
 
   // Expiry alerts
@@ -233,7 +249,7 @@ export default function InventoryPage() {
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
-      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(''); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
+      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(nextSku()); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
     }
     setIsModalOpen(true);
   };
@@ -262,6 +278,11 @@ export default function InventoryPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const newSku = fSku.trim();
+    if (newSku !== '') {
+      const dup = (allProducts || []).find(p => p.id !== editingProduct?.id && (p.sku ?? '').toLowerCase() === newSku.toLowerCase());
+      if (dup) { alert('ဤ SKU ကို အခြားပစ္စည်းတွင် သုံးထားပြီးဖြစ်သည်။'); return; }
+    }
     const data: Omit<Product, 'id'> = {
       name: fName.trim(), barcode: fBarcode.trim(),
       price: parseFloat(fPrice) || 0, cost: parseFloat(fCost) || 0,
@@ -392,7 +413,7 @@ export default function InventoryPage() {
                       {unpriced ? <span className="text-[9px] font-black text-amber-600 bg-amber-50 px-2 py-1 rounded-full">မသတ်မှတ်ရသေး</span>
                         : <span className={`font-mono font-black text-sm ${belowCost ? 'text-red-500' : ''}`} style={!belowCost ? { color: 'var(--ink)' } : {}}>{product.price.toLocaleString()}</span>}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-sm" style={{ color: 'var(--ink2)' }}>{product.cost > 0 ? product.cost.toLocaleString() : '—'}</td>
+                    <td className="px-4 py-3 text-right font-mono text-sm" style={{ color: 'var(--ink2)' }}>{canViewCosts ? (product.cost > 0 ? product.cost.toLocaleString() : '—') : '—'}</td>
                     <td className="px-4 py-3 text-right">
                       {markup !== null && <span className={`text-[9px] font-black px-2 py-1 rounded-full ${markup < 0 ? 'bg-red-50 text-red-600' : markup < 10 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-700'}`}>{markup > 0 ? '+' : ''}{markup}%</span>}
                     </td>
@@ -535,7 +556,7 @@ export default function InventoryPage() {
                 )}
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>SKU</label>
-                  <input value={fSku} onChange={e => setFSku(e.target.value)} placeholder="ABC-001 (မဖြစ်မနေ မဟုတ်)"
+                  <input value={fSku} onChange={e => setFSku(e.target.value)} placeholder="အလိုအလျောက် ထည့်ပေးသည် — ပြင်နိုင်သည်"
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                 </div>
@@ -573,7 +594,7 @@ export default function InventoryPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--ink-light)' }}>ဝယ်ဈေး (MMK)</label>
-                    <input type="number" step="1" value={fCost} onChange={e => handleCostChange(e.target.value)} placeholder="0"
+                    <input type="number" step="1" value={canViewCosts ? fCost : ''} onChange={e => handleCostChange(e.target.value)} placeholder={canViewCosts ? '0' : '—'} disabled={!canViewCosts}
                       className="w-full rounded-xl p-3 font-mono font-black focus:outline-none"
                       style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                   </div>

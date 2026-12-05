@@ -36,18 +36,34 @@ function syncSales(sales) {
     sheet.appendRow(['ID', 'Date', 'Total', 'Subtotal', 'Discount', 'Payment Method', 'Items']);
   }
   
-  sales.forEach(sale => {
-    const itemsStr = JSON.stringify(sale.items);
-    sheet.appendRow([
-      sale.id,
-      new Date(sale.createdAt).toISOString(),
-      sale.total,
-      sale.subtotal,
-      sale.discount,
-      sale.paymentMethod,
-      itemsStr
-    ]);
-  });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const existingIds = new Set();
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      const idValues = sheet.getRange(1, 1, lastRow, 1).getValues();
+      for (let i = 1; i < idValues.length; i++) {
+        existingIds.add(String(idValues[i][0]));
+      }
+    }
+    sales.forEach(sale => {
+      if (existingIds.has(String(sale.id))) return;
+      const itemsStr = JSON.stringify(sale.items);
+      sheet.appendRow([
+        sale.id,
+        new Date(sale.createdAt).toISOString(),
+        sale.total,
+        sale.subtotal,
+        sale.discountAmount,
+        sale.paymentMethod,
+        itemsStr
+      ]);
+      existingIds.add(String(sale.id));
+    });
+  } finally {
+    lock.releaseLock();
+  }
   
   return ContentService.createTextOutput(JSON.stringify({ status: 'success' }))
     .setMimeType(ContentService.MimeType.JSON);

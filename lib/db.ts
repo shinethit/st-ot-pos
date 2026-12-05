@@ -127,9 +127,11 @@ export interface Sale {
   discountAmount: number;
   discountType: 'fixed' | 'percent';
   discountValue: number;
+  taxAmount?: number;
   customerId?: string;
   pointsEarned: number;
   pointsRedeemed: number;
+  returnedItems?: Record<string, number>;
   paymentMethod: 'cash' | 'kpay' | 'card';
   kpayPhone?: string;          // KPay ဖုန်းနံပါတ်
   createdAt: number;
@@ -145,6 +147,7 @@ export interface SaleItem {
   discountAmount: number;
   discountType: 'fixed' | 'percent';
   discountValue: number;
+  isGift?: boolean;        // true = gift / FOC item (free, stock still deducted)
   isBatch?: boolean;       // true = selling by batch/package
   batchSize?: number;      // how many pcs per batch
   batchUnit?: string;      // e.g. 'Dozen'

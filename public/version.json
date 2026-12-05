@@ -1,0 +1,33 @@
+{
+  "version": "2.0",
+  "buildNumber": 1,
+  "releasedAt": "2026-12-05T00:00:00.000Z",
+  "changesMy": [
+    "Batch နှင့် Service ပစ္စည်းများ ရောင်းလို့ရအောင် ပြင်ထားပါတယ် — Batch ဆိုရင် အရေအတွက်ကို အထုပ်အရေအတွက်နဲ့ တွက်ပြီး stock စစ်ပါတယ်။",
+    "ရောင်းချမှု နှစ်ခါမဖြစ်အောင် ပိတ်ထားပြီး ရောင်းစာရင်း၊ stock နှင့် ဝယ်သူမှတ်များကို တစ်ကြိမ်တည်း အတည်ပြုပါတယ်။",
+    "Return ကို အကြိမ်ကြိမ် ပြန်မရအောင် ပိတ်ပြီး၊ ပြန်ပေးပြီးသော အရေအတွက်ကို မှတ်ထားပါတယ်။ ပြန်အမ်းငွေနဲ့ လိုက်ပြီး မှတ်များကိုသာ အချိုးကျ နုတ်ပါတယ်။ Batch stock ပြန်တိုးတာကိုလည်း ပြင်ထားပါတယ်။",
+    "Settings မှာ ဖွင့်ထားတဲ့ အခွန်နှင့် မှတ်စနစ်ကို POS မှာ တကယ်တွက်ပါတယ်။",
+    "Cash Session မှာ Card ရောင်းအားနှင့် အကြွေးရောင်းအားကို ခွဲပြထားပါတယ်။ Session တစ်ခု ဖွင့်ထားရင် နောက်တစ်ခု မဖွင့်နိုင်အောင် ပိတ်ထားပါတယ်။",
+    "ခွင့်ပြုချက်များကို တကယ်စစ်ပါတယ် — Discount၊ ဝယ်ဈေး၊ Return/Delete လုပ်ပိုင်ခွင့်မရှိရင် ခလုတ်များ ပိတ်ထားပါတယ်။",
+    "PIN ကို ၄ လုံးတည်း သတ်မှတ်ပြီး၊ PIN ပြောင်းတဲ့အခါ လက်ရှိ PIN ကို စစ်ပါတယ်။",
+    "Google Sheets Sync မှာ Discount ဗလာဖြစ်တာနှင့် ရောင်းစာရင်း ထပ်ပွားတာကို ပြင်ထားပါတယ်။",
+    "ဗားရှင်းမှတ်တမ်း (Change Log) နှင့် Update စစ်ဆေးမှု ထည့်ထားပါတယ်။ Update အသစ်ရှိရင် ပြောင်းလဲချက်အပြည့်အစုံကို ပြပြီး တစ်ချက်နှိပ်ရုံနဲ့ အသစ်ယူနိုင်ပါတယ်။",
+    "Offline-first နှင့် PWA ကို ပြည့်စုံအောင် လုပ်ထားပါတယ် — အင်တာနက်မရှိလည်း အက်ပ်ဖွင့်ပြီး ဒေတာကို စက်ထဲမှာ သိမ်းထားပါတယ်။ အင်တာနက်ပြန်ရရင် Update စစ်ဆေးပါတယ်။",
+    "FOC / လက်ဆောင်ပစ္စည်း ထည့်နိုင်ပါပြီ — ပစ္စည်းတစ်ခုချင်းစီမှာ FOC ခလုတ်နှိပ်ပါ၊ stock လျော့ပြီး ပြေစာမှာ FOC လို့ ပေါ်ပါတယ်။ ငွေပေးရတဲ့ ပစ္စည်းတွေနဲ့ တစ်ဘောင်ချာတည်းမှာ ရောနိုင်ပါတယ်။",
+    "SKU ကို အလိုအလျောက် ထည့်ပေးပါတယ် — ပစ္စည်းအသစ်မှာ SKU-0001 ကနေ ဆက်တိုက် ဖြည့်ပေးပြီး၊ ပြင်လို့ရသလို ထပ်နေတဲ့ SKU ကို သိမ်းမပေးပါ။"
+  ],
+  "changesEn": [
+    "Batch and service items can now be sold: batch quantities are checked against stock in pieces.",
+    "Checkout is guarded against double submission, and the sale, stock and customer updates are written in a single transaction.",
+    "Returns can no longer be repeated for the same sale: already-returned quantities are tracked, points are deducted in proportion to the refund, and batch restock is fixed.",
+    "The tax and points settings from Settings are now actually applied in POS totals.",
+    "Cash Session now shows card sales and credit sales separately, and a second open session is blocked while one is open.",
+    "Permissions are now enforced: discount, cost-viewing and return/delete controls are disabled without the matching permission.",
+    "PINs are exactly 4 digits, and changing a PIN now requires the current PIN.",
+    "Google Sheets sync now sends the discount amount and skips sales already present in the sheet.",
+    "A version history (Change Log) and an update check were added: a new version shows its full changelog, and one tap fetches it.",
+    "Offline-first and PWA support were completed: the app opens and saves data on the device without internet, and checks for updates when back online.",
+    "Gift / FOC items can now be added per item: tap the gift button, stock is deducted, and the receipt shows FOC. Gift and paid items can share one voucher.",
+    "SKUs are now generated automatically: a new product is prefilled with the next number in the SKU-0001 sequence, which can be edited, and duplicate SKUs are blocked on save."
+  ]
+}

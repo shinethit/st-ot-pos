@@ -15,6 +15,7 @@ import { BarcodeScanner } from '@/components/BarcodeScanner';
 // ── Receipt print (settings-aware, HTML-based) ────────────────
 async function printReceipt(sale: {
   items: SaleItem[]; total: number; subtotal: number; discountAmount: number;
+  taxAmount?: number;
   pointsEarned: number; pointsRedeemed: number; paymentMethod: string;
   kpayPhone?: string; customerName?: string; createdBy: string;
 }) {
@@ -28,7 +29,7 @@ async function printReceipt(sale: {
   const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
 
   const itemsHtml = sale.items.map(i =>
-    `<div class="row"><span>${i.name} ×${i.quantity}</span><span>${((i.price - i.discountAmount) * i.quantity).toLocaleString()} MMK</span></div>`
+    `<div class="row"><span>${i.name} ×${i.quantity}</span><span>${i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' MMK'}</span></div>`
   ).join('');
 
   const html = `<!DOCTYPE html><html><head><title>ပြေစာ</title>
@@ -56,6 +57,7 @@ ${itemsHtml}
 <div class="line"></div>
 <div class="row"><span>အသားတင်:</span><span>${sale.subtotal.toLocaleString()} MMK</span></div>
 ${sale.discountAmount > 0 ? `<div class="row"><span>လျှော့စျေး:</span><span>-${sale.discountAmount.toLocaleString()} MMK</span></div>` : ''}
+${sale.taxAmount && sale.taxAmount > 0 ? `<div class="row"><span>အခွန်:</span><span>${sale.taxAmount.toLocaleString()} MMK</span></div>` : ''}
 ${sale.pointsRedeemed > 0 ? `<div class="row"><span>မှတ်ကြေး:</span><span>-${(sale.pointsRedeemed * 10).toLocaleString()} MMK</span></div>` : ''}
 <div class="line"></div>
 <div class="row b"><span>ကျသင့်ငွေ</span><span>${sale.total.toLocaleString()} MMK</span></div>
@@ -197,6 +199,12 @@ export default function PosPage() {
   const [kpayName, setKpayName] = useState('');
   const [kpayQr, setKpayQr] = useState('');
 
+  // Tax + points settings (from Settings)
+  const [taxEnabled, setTaxEnabled] = useState(false);
+  const [taxPct, setTaxPct] = useState(0);
+  const [pointsPerAmount, setPointsPerAmount] = useState(1000);
+  const [isProcessing, setIsProcessing] = useState(false);
+
   // Customer
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [customerSearch, setCustomerSearch] = useState('');
@@ -216,6 +224,9 @@ export default function PosPage() {
       setKpayPhone(s.kpayPhone);
       setKpayName(s.kpayName);
       setKpayQr(s.kpayQrImage);
+      setTaxEnabled(s.taxEnabled ?? false);
+      setTaxPct(s.taxPct ?? 0);
+      setPointsPerAmount(s.pointsPerAmount > 0 ? s.pointsPerAmount : 1000);
     });
   }, []);
 
@@ -227,6 +238,13 @@ export default function PosPage() {
 
   const allProducts = useLiveQuery(() => db.products.toArray());
   const allCustomers = useLiveQuery(() => db.customers.toArray());
+
+  // Permissions (same pattern as AppLayout): admin or 'apply_discount'
+  const userRecord = useLiveQuery(
+    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    [session?.userId]
+  );
+  const canDiscount = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('apply_discount');
 
   const filteredProducts = useMemo(() => {
     const products = allProducts || [];
@@ -262,7 +280,7 @@ export default function PosPage() {
           createdAt: Date.now(),
         }).catch(() => {});
       }
-      return prev.map(i => i.productId === productId ? { ...i, price: Math.max(0, newPrice) } : i);
+      return prev.map(i => i.productId === productId ? { ...i, price: Math.max(0, newPrice), ...(i.isGift ? { discountAmount: Math.max(0, newPrice), discountValue: Math.max(0, newPrice), discountType: 'fixed' as const } : {}) } : i);
     });
   };
 
@@ -271,7 +289,7 @@ export default function PosPage() {
     const price = parseFloat(svcPrice) || 0;
     if (!name) return;
     const id = 'svc_' + Date.now();
-    setCart(prev => [...prev, { productId: id, name, price, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0 }]);
+    setCart(prev => [...prev, { productId: id, name, price, quantity: 1, discountAmount: 0, discountType: 'fixed' as const, discountValue: 0, isGift: false }]);
     setSvcName(''); setSvcPrice(''); setServiceModal(false);
   };
 
@@ -298,6 +316,7 @@ export default function PosPage() {
         price: usePrice,
         quantity: 1,
         discountAmount: 0, discountType: 'fixed' as const, discountValue: 0,
+        isGift: false,
         isBatch: asBatch,
         batchSize: asBatch ? batchSize : undefined,
         batchUnit: asBatch ? (product.batchUnit ?? 'Batch') : undefined,
@@ -308,20 +327,35 @@ export default function PosPage() {
   const updateQuantity = useCallback((productId: string, delta: number) => {
     setCart(prev => prev.map(item => {
       if (item.productId !== productId) return item;
-      const max = allProducts?.find(p => p.id === productId)?.stock ?? Infinity;
-      return { ...item, quantity: Math.min(max, Math.max(0, item.quantity + delta)) };
+      if (item.productId.startsWith('svc_')) return { ...item, quantity: Math.max(0, item.quantity + delta) };
+      const realId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+      const stock = allProducts?.find(p => p.id === realId)?.stock ?? Infinity;
+      const batchSize = item.isBatch ? (item.batchSize ?? 1) : 1;
+      const maxQty = Math.floor(stock / batchSize);
+      return { ...item, quantity: Math.min(maxQty, Math.max(0, item.quantity + delta)) };
     }).filter(i => i.quantity > 0));
   }, [allProducts]);
 
   const updateItemDiscount = useCallback((productId: string, type: 'fixed' | 'percent', value: number) => {
+    if (!canDiscount) return;
     setCart(prev => prev.map(item => {
       if (item.productId !== productId) return item;
+      if (item.isGift) return item;
       return { ...item, discountType: type, discountValue: value, discountAmount: type === 'percent' ? (item.price * value) / 100 : value };
     }));
-  }, []);
+  }, [canDiscount]);
+
+  const toggleItemGift = (productId: string) => {
+    if (!canDiscount) return;
+    setCart(prev => prev.map(item => {
+      if (item.productId !== productId) return item;
+      if (item.isGift) return { ...item, isGift: false, discountType: 'fixed' as const, discountValue: 0, discountAmount: 0 };
+      return { ...item, isGift: true, discountType: 'fixed' as const, discountValue: item.price, discountAmount: item.price };
+    }));
+  };
 
 
-  // ── Barcode scan handler ──────────────────────────────────────
+  // ── Barcode scan handler ────────────────────────────────────── ──────────────────────────────────────
   const handleBarcodeDetected = useCallback((code: string) => {
     setIsScannerOpen(false);
     const products = allProducts || [];
@@ -337,79 +371,114 @@ export default function PosPage() {
 
   // Totals
   const grossTotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
-  const totalItemDiscount = cart.reduce((s, i) => s + i.discountAmount * i.quantity, 0);
+  const rawItemDiscount = cart.reduce((s, i) => s + i.discountAmount * i.quantity, 0);
+  const giftDiscount = cart.reduce((s, i) => s + (i.isGift ? i.discountAmount * i.quantity : 0), 0);
+  const totalItemDiscount = canDiscount ? rawItemDiscount : giftDiscount;
   const subtotal = grossTotal - totalItemDiscount;
-  const txnDiscount = discountType === 'percent' ? (subtotal * discountValue) / 100 : discountValue;
+  const rawTxnDiscount = discountType === 'percent' ? (subtotal * discountValue) / 100 : discountValue;
+  const txnDiscount = canDiscount ? rawTxnDiscount : 0;
   const maxRedeem = currentCustomer ? Math.min(currentCustomer.points, Math.floor((subtotal - txnDiscount) / 10)) : 0;
   const pointsDiscount = redeemPoints * 10;
-  const total = Math.max(0, subtotal - txnDiscount - pointsDiscount);
-  const pointsEarned = Math.floor(total / 1000);
+  const taxAmount = taxEnabled ? Math.round((subtotal - txnDiscount - pointsDiscount) * taxPct / 100) : 0;
+  const total = Math.max(0, subtotal - txnDiscount - pointsDiscount + taxAmount);
+  const pointsEarned = pointsPerAmount > 0 ? Math.floor(total / pointsPerAmount) : 0;
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0);
 
   // Normal checkout
   const handleCheckout = async () => {
-    if (cart.length === 0) return;
-    for (const item of cart) {
-      const p = await db.products.get(item.productId);
-      if (!p || p.stock < item.quantity) { alert(`"${item.name}" လက်ကျန် မလုံလောက်ပါ။`); return; }
-    }
-    await db.sales.add({
-      items: cart, total, subtotal,
-      discountAmount: txnDiscount, discountType, discountValue,
-      customerId: selectedCustomer?.id,
-      pointsEarned, pointsRedeemed: redeemPoints,
-      paymentMethod,
-      kpayPhone: paymentMethod === 'kpay' ? kpayPhone : undefined,
-      createdAt: Date.now(), synced: 0,
-      createdBy: session?.username ?? 'unknown',
-    });
-    for (const item of cart) {
-      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-      const p = await db.products.get(realProductId);
-      if (p && !p.isService) {
-        const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
-        await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
-      }
-    }
-    if (currentCustomer?.id) {
-      await db.customers.update(currentCustomer.id, {
-        points: Math.max(0, (currentCustomer.points || 0) - redeemPoints) + pointsEarned,
-        totalSpent: (currentCustomer.totalSpent || 0) + total,
+    if (cart.length === 0 || isProcessing) return;
+    setIsProcessing(true);
+    try {
+      await db.transaction('rw', db.products, db.sales, db.customers, async () => {
+        for (const item of cart) {
+          if (item.productId.startsWith('svc_')) continue;
+          const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+          const p = await db.products.get(realProductId);
+          const pcsNeeded = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+          if (!p || p.stock < pcsNeeded) { alert(`"${item.name}" လက်ကျန် မလုံလောက်ပါ။`); throw new Error('STOCK_CHECK_FAILED'); }
+        }
+        await db.sales.add({
+          items: cart, total, subtotal, taxAmount,
+          discountAmount: txnDiscount, discountType, discountValue,
+          customerId: selectedCustomer?.id,
+          pointsEarned, pointsRedeemed: redeemPoints,
+          paymentMethod,
+          kpayPhone: paymentMethod === 'kpay' ? kpayPhone : undefined,
+          createdAt: Date.now(), synced: 0,
+          createdBy: session?.username ?? 'unknown',
+        });
+        for (const item of cart) {
+          if (item.productId.startsWith('svc_')) continue;
+          const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+          const p = await db.products.get(realProductId);
+          if (p && !p.isService) {
+            const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+            await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
+          }
+        }
+        if (currentCustomer?.id) {
+          await db.customers.update(currentCustomer.id, {
+            points: Math.max(0, (currentCustomer.points || 0) - redeemPoints) + pointsEarned,
+            totalSpent: (currentCustomer.totalSpent || 0) + total,
+          });
+        }
       });
+      setCheckoutDone(true);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === 'STOCK_CHECK_FAILED')) {
+        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+      }
+    } finally {
+      setIsProcessing(false);
     }
-    setCheckoutDone(true);
   };
 
   // Credit (အကြွေး) checkout
   const handleCreditCheckout = async () => {
-    if (cart.length === 0) return;
+    if (cart.length === 0 || isProcessing) return;
     if (!newCustomerName && !currentCustomer) { alert('ဝယ်သူအမည် ဖြည့်ပါ'); return; }
     const name = currentCustomer?.name || newCustomerName;
     const phone = currentCustomer?.phone || newCustomerPhone;
-    for (const item of cart) {
-      const p = await db.products.get(item.productId);
-      if (!p || p.stock < item.quantity) { alert(`"${item.name}" လက်ကျန် မလုံလောက်ပါ။`); return; }
-    }
-    await db.credits.add({
-      customerId: currentCustomer?.id,
-      customerName: name,
-      customerPhone: phone,
-      items: cart, total, paidAmount: 0,
-      creditType: 'sale',
-      status: 'open',
-      createdAt: Date.now(),
-      createdBy: session?.username ?? 'unknown',
-      synced: 0,
-    });
-    for (const item of cart) {
-      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-      const p = await db.products.get(realProductId);
-      if (p && !p.isService) {
-        const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
-        await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
+    setIsProcessing(true);
+    try {
+      await db.transaction('rw', db.products, db.credits, async () => {
+        for (const item of cart) {
+          if (item.productId.startsWith('svc_')) continue;
+          const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+          const p = await db.products.get(realProductId);
+          const pcsNeeded = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+          if (!p || p.stock < pcsNeeded) { alert(`"${item.name}" လက်ကျန် မလုံလောက်ပါ။`); throw new Error('STOCK_CHECK_FAILED'); }
+        }
+        // total already includes taxAmount (shared total computation)
+        await db.credits.add({
+          customerId: currentCustomer?.id,
+          customerName: name,
+          customerPhone: phone,
+          items: cart, total, paidAmount: 0,
+          creditType: 'sale',
+          status: 'open',
+          createdAt: Date.now(),
+          createdBy: session?.username ?? 'unknown',
+          synced: 0,
+        });
+        for (const item of cart) {
+          if (item.productId.startsWith('svc_')) continue;
+          const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+          const p = await db.products.get(realProductId);
+          if (p && !p.isService) {
+            const pcsToDeduct = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+            await db.products.update(realProductId, { stock: Math.max(0, p.stock - pcsToDeduct) });
+          }
+        }
+      });
+      setCheckoutDone(true);
+    } catch (e) {
+      if (!(e instanceof Error && e.message === 'STOCK_CHECK_FAILED')) {
+        alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
       }
+    } finally {
+      setIsProcessing(false);
     }
-    setCheckoutDone(true);
   };
 
   const resetCart = () => {
@@ -447,6 +516,7 @@ export default function PosPage() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1">
                   <div className="text-xs font-bold truncate" style={{ color: 'var(--ink)' }}>{item.name}</div>
+                  {item.isGift && <span className="text-[7px] font-black px-1.5 py-0.5 rounded shrink-0 bg-[#C5A880] text-[#2C2420]">FOC</span>}
                 </div>
                 {editingPrice === item.productId ? (
                 <input type="number" autoFocus defaultValue={item.price}
@@ -490,16 +560,20 @@ export default function PosPage() {
               </div>
               <div className="flex items-center gap-1 bg-[#2C2420]/5 rounded-lg p-1 flex-1">
                 <Tag size={9} className="opacity-30 shrink-0" />
-                <input type="text" inputMode="numeric" pattern="[0-9]*"
+                <input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!canDiscount || item.isGift}
                   className="w-16 bg-transparent text-sm font-black focus:outline-none text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                   value={item.discountValue || ''} placeholder="0"
                   onChange={e => { const v = e.target.value.replace(/[^0-9.]/g,''); updateItemDiscount(item.productId, item.discountType, parseFloat(v) || 0); }}
                 />
-                <button onClick={() => updateItemDiscount(item.productId, item.discountType === 'percent' ? 'fixed' : 'percent', item.discountValue)}
-                  className="text-[8px] font-black bg-white px-1 py-0.5 rounded">
+                <button disabled={!canDiscount} onClick={() => updateItemDiscount(item.productId, item.discountType === 'percent' ? 'fixed' : 'percent', item.discountValue)}
+                  className="text-[8px] font-black bg-white px-1 py-0.5 rounded disabled:opacity-40">
                   {item.discountType === 'percent' ? '%' : 'Ks'}
                 </button>
               </div>
+              <button onClick={() => toggleItemGift(item.productId)} title="လက်ဆောင် (FOC)" disabled={!canDiscount}
+                className={`p-1.5 rounded-lg disabled:opacity-40 ${item.isGift ? 'bg-[#C5A880] text-[#2C2420]' : 'text-[#8B6B4F] hover:bg-[#C5A880]/20'}`}>
+                <Gift size={11} />
+              </button>
               <button onClick={() => updateQuantity(item.productId, -item.quantity)} className="p-1.5 text-red-400 hover:bg-red-50 rounded-lg">
                 <Trash2 size={11} />
               </button>
@@ -525,11 +599,11 @@ export default function PosPage() {
                 <div className="flex items-center justify-between pt-1 border-t border-white/10">
                   <span className="opacity-60 flex items-center gap-1"><Percent size={10}/> ဘောက်ချာ</span>
                   <div className="flex gap-1">
-                    <input type="text" inputMode="numeric" pattern="[0-9]*" className="w-24 bg-white/10 rounded-lg px-3 py-2 text-sm font-mono font-black text-right focus:outline-none focus:bg-white/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                    <input type="text" inputMode="numeric" pattern="[0-9]*" disabled={!canDiscount} className="w-24 bg-white/10 rounded-lg px-3 py-2 text-sm font-mono font-black text-right focus:outline-none focus:bg-white/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       value={discountValue || ''} placeholder="0"
                       onChange={e => { const v = e.target.value.replace(/[^0-9.]/g,''); setDiscountValue(parseFloat(v) || 0); }} />
-                    <button onClick={() => setDiscountType(dt => dt === 'percent' ? 'fixed' : 'percent')}
-                      className="bg-white/10 hover:bg-white/20 px-1.5 rounded text-[9px] font-black">
+                    <button disabled={!canDiscount} onClick={() => setDiscountType(dt => dt === 'percent' ? 'fixed' : 'percent')}
+                      className="bg-white/10 hover:bg-white/20 px-1.5 rounded text-[9px] font-black disabled:opacity-40">
                       {discountType === 'percent' ? '%' : 'Ks'}
                     </button>
                   </div>
@@ -554,6 +628,11 @@ export default function PosPage() {
                   </div>
                 )}
               </>
+            )}
+            {taxAmount > 0 && (
+              <div className="flex justify-between">
+                <span>အခွန်</span><span className="font-mono">{taxAmount.toLocaleString()}</span>
+              </div>
             )}
           </div>
         )}
@@ -792,7 +871,7 @@ export default function PosPage() {
                   </div>
                   <p className="text-xs text-amber-600 mt-2 font-bold">⚠️ ပစ္စည်းများကို ထုတ်ပေးမည်၊ ငွေကိုနောက်မှ ရယူမည်</p>
                 </div>
-                <button onClick={handleCreditCheckout} disabled={!newCustomerName && !currentCustomer}
+                <button onClick={handleCreditCheckout} disabled={(!newCustomerName && !currentCustomer) || isProcessing}
                   className="w-full py-4 bg-amber-600 text-white rounded-xl font-black uppercase tracking-widest hover:bg-amber-700 transition-colors disabled:opacity-40">
                   အကြွေး မှတ်ပြီး ထုတ်မည်
                 </button>
@@ -847,8 +926,8 @@ export default function PosPage() {
                     </div>
                   )}
                 </div>
-                <button onClick={handleCheckout}
-                  className="w-full py-4 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors">
+                <button onClick={handleCheckout} disabled={isProcessing}
+                  className="w-full py-4 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
                   အတည်ပြုမည်
                 </button>
               </>
@@ -868,7 +947,7 @@ export default function PosPage() {
               <div className="flex flex-col gap-2 pt-2">
                 {!isCreditMode && (
                   <button onClick={() => {
-                    printReceipt({ items: cart, total, subtotal, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown' });
+                    printReceipt({ items: cart, total, subtotal, taxAmount, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown' });
                     resetCart();
                   }} className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
                     <Printer size={16} /> ပြေစာထုတ်မည်

@@ -135,6 +135,30 @@ function SaveToast({ show }: { show: boolean }) {
   );
 }
 
+const GIT_HISTORY: { date: string; lines: string[] }[] = [
+  {
+    date: 'Mar 5, 2026',
+    lines: [
+      'Initial commit (13c5cf9, 10:20 AM)',
+      'Update next.config.ts (2872a00, 1:57 PM)',
+      'major updates (391e101, 9:43 PM)',
+      'Update page.tsx (225ce88, 9:49 PM)',
+      'pos update (16616c0, 10:07 PM)',
+      'App Layout (69a74a5, 10:11 PM)',
+      'test (ffa262d, 10:13 PM)',
+      'pwa insert (8d57bf0, 10:17 PM)',
+    ],
+  },
+  {
+    date: 'Mar 6, 2026',
+    lines: [
+      'Update page.tsx (5e6ab13, 7:32 AM)',
+      'Update page.tsx (150a589, 6:50 PM)',
+      'Sidebar / AppLayout ပြင်ဆင်မှုများ (၈ ကြိမ်, 6:50-7:07 PM, 1e1426c ... d282789)',
+    ],
+  },
+];
+
 export default function SettingsPage() {
   const { session } = useAuth();
   const isAdmin = session?.role === 'admin';
@@ -145,15 +169,65 @@ export default function SettingsPage() {
   const [copied, setCopied] = useState(false);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [pinMsg, setPinMsg] = useState<{ type: 'error' | 'ok'; text: string } | null>(null);
+  type VersionInfo = { version: string; buildNumber?: number; releasedAt?: string; changesMy?: string[]; changesEn?: string[] };
+  const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
+  const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
+  const [checkingVersion, setCheckingVersion] = useState(false);
+  const [versionMsg, setVersionMsg] = useState<string | null>(null);
+  const [versionError, setVersionError] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const users = useLiveQuery(() => db.users.toArray());
 
+  const fetchVersionInfo = async (): Promise<VersionInfo | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch('/version.json?t=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || typeof data.version !== 'string') return null;
+      return data as VersionInfo;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const handleCheckVersion = async () => {
+    setCheckingVersion(true);
+    setVersionError(false);
+    const info = await fetchVersionInfo();
+    if (!info) {
+      setVersionError(true);
+      setVersionMsg('ဗားရှင်း စစ်ဆေး၍ မရပါ — အင်တာနက်မရှိခြင်း ဖြစ်နိုင်ပါသည်။');
+      setCheckingVersion(false);
+      return;
+    }
+    setVersionInfo(info);
+    if (loadedVersion && info.version !== loadedVersion) {
+      setVersionMsg('ဗားရှင်းအသစ် (' + info.version + ') ရရှိပါပြီ — Update လုပ်ရန် အောက်က Update လုပ်မည် ခလုတ်ကို နှိပ်ပါ။');
+    } else {
+      setVersionMsg('နောက်ဆုံးပေါ် ဗားရှင်း (' + info.version + ') ဖြစ်ပါသည်။');
+    }
+    setCheckingVersion(false);
+  };
+
   useEffect(() => { getSettings().then(setSettings); }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchVersionInfo().then(info => {
+      if (!cancelled && info) { setVersionInfo(info); setLoadedVersion(info.version); }
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   const handleChange = (updates: Partial<AppSettings>) => {
     const next = { ...settings, ...updates };
@@ -179,13 +253,15 @@ export default function SettingsPage() {
   const handleChangeSelfPin = async (e: React.FormEvent) => {
     e.preventDefault();
     setPinMsg(null);
-    if (newPin.length < 4) return setPinMsg({ type: 'error', text: 'PIN အနည်းဆုံး ၄ လုံး' });
+    if (!session) return setPinMsg({ type: 'error', text: 'ဝင်ရောက်ထားခြင်း မရှိပါ' });
+    if (!/^\d{4}$/.test(newPin)) return setPinMsg({ type: 'error', text: 'PIN ၄ လုံး တိတိ ဖြစ်ရမည်' });
     if (newPin !== confirmPin) return setPinMsg({ type: 'error', text: 'PIN မကိုက်ညီပါ' });
-    const user = await db.users.where('username').equals(session!.username).first();
+    const user = await db.users.where('username').equals(session.username).first();
     if (!user) return;
+    if (user.pin !== await hashPin(currentPin)) return setPinMsg({ type: 'error', text: 'လက်ရှိ PIN မမှန်ပါ' });
     await db.users.update(user.id!, { pin: await hashPin(newPin) });
     setPinMsg({ type: 'ok', text: 'PIN ပြောင်းလဲပြီးပါပြီ' });
-    setNewPin(''); setConfirmPin('');
+    setCurrentPin(''); setNewPin(''); setConfirmPin('');
   };
 
   const handleUserSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -194,8 +270,9 @@ export default function SettingsPage() {
     const pin = fd.get('pin') as string;
     const role = fd.get('role') as User['role'];
     let pinHash = editingUser?.pin ?? '';
+    if (!editingUser && !pin) return alert('PIN ၄ လုံး တိတိ ဖြစ်ရမည်');
     if (pin) {
-      if (pin.length < 4) return alert('PIN အနည်းဆုံး ၄ လုံး');
+      if (!/^\d{4}$/.test(pin)) return alert('PIN ၄ လုံး တိတိ ဖြစ်ရမည်');
       pinHash = await hashPin(pin);
     }
     const data: Omit<User, 'id'> = {
@@ -505,9 +582,14 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
       {/* 6. PIN Change */}
       <Section icon={<Lock size={18} />} title="PIN ပြောင်းရန်">
         <form onSubmit={handleChangeSelfPin} className="space-y-4">
+          <Field label="လက်ရှိ PIN">
+            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
+              className={`${inp} font-mono tracking-widest`}
+              value={currentPin} onChange={e => setCurrentPin(e.target.value)} placeholder="••••" />
+          </Field>
           <Field label="PIN အသစ်">
             <div className="relative">
-              <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={6} required
+              <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
                 className={`${inp} pr-12 font-mono tracking-widest`}
                 value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="••••" />
               <button type="button" onClick={() => setShowPin(v => !v)}
@@ -517,7 +599,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
             </div>
           </Field>
           <Field label="PIN ထပ်ရိုက်">
-            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={6} required
+            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
               className={`${inp} font-mono tracking-widest`}
               value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••" />
           </Field>
@@ -557,6 +639,48 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
         </div>
       )}
 
+      {/* 8. Version / Change Log */}
+      <Section icon={<RefreshCw size={18} />} title="ဗားရှင်း">
+        <div className="text-sm font-black text-[#2C2420]">လက်ရှိဗားရှင်း: {versionInfo ? versionInfo.version : '—'}</div>
+        {versionInfo && versionInfo.changesMy && versionInfo.changesMy.length > 0 ? (
+          <div>
+            <div className="text-xs font-black mb-2 text-[#2C2420]">ဤ Version မှာ ပြောင်းလဲထားသည်များကတော့</div>
+            <ul className="list-disc pl-5 space-y-1 text-xs font-bold text-[#2C2420]/70">
+              {versionInfo.changesMy.map((c, i) => (<li key={i}>{c}</li>))}
+            </ul>
+          </div>
+        ) : (
+          <p className="text-xs font-bold text-[#2C2420]/50">ဗားရှင်းအချက်အလက် မရသေးပါ — အင်တာနက်ရှိမှ Update စစ်ဆေးမည် ကို နှိပ်ပါ။</p>
+        )}
+        {versionMsg && (
+          <p className={versionError ? 'text-xs font-bold text-red-500' : 'text-xs font-bold text-emerald-600'}>{versionMsg}</p>
+        )}
+        <div className="flex gap-3">
+          <button onClick={() => { void handleCheckVersion(); }} disabled={checkingVersion}
+            className="flex-1 py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
+            {checkingVersion ? 'စစ်ဆေးနေပါသည်…' : 'Update စစ်ဆေးမည်'}
+          </button>
+          {versionInfo && loadedVersion && versionInfo.version !== loadedVersion && (
+            <button onClick={() => { window.dispatchEvent(new CustomEvent('st-pos:apply-update')); }}
+              className="flex-1 py-3 bg-[#8B6B4F] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#2C2420] transition-colors">
+              Update လုပ်မည်
+            </button>
+          )}
+        </div>
+        <div className="border-t pt-4" style={{ borderColor: 'var(--line)' }}>
+          <div className="font-black text-sm" style={{ color: 'var(--ink)' }}>ရှေ့မှတ်တမ်း (Git history — ဗားရှင်းနံပါတ်မရှိပါ)</div>
+          <p className="text-[9px] font-bold opacity-50">2.0 က ပထမဆုံး နံပါတ်တပ် ဗားရှင်းဖြစ်ပါတယ်။ အချိန်များမှာ GMT+6:30 ဖြစ်ပါတယ်။</p>
+          {GIT_HISTORY.map(g => (
+            <div key={g.date} className="mt-3">
+              <div className="text-xs font-black" style={{ color: 'var(--ink)' }}>{g.date}</div>
+              <ul className="list-disc pl-5 space-y-1 text-xs font-bold" style={{ color: 'var(--ink2)' }}>
+                {g.lines.map((line, i) => (<li key={i}>{line}</li>))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+
       <SaveToast show={saveToast} />
 
       {/* User Modal */}
@@ -569,8 +693,8 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           <Field label="အသုံးပြုသူအမည်">
             <input name="username" defaultValue={editingUser?.username} required className={inp} />
           </Field>
-          <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (အနည်းဆုံး ၄ လုံး)'}>
-            <input name="pin" type="password" inputMode="numeric" maxLength={6}
+          <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (၄ လုံး တိတိ)'}>
+            <input name="pin" type="password" inputMode="numeric" maxLength={4}
               required={!editingUser} placeholder="••••" className={`${inp} font-mono tracking-widest`} />
           </Field>
           <Field label="အခန်းကဏ္ဍ">

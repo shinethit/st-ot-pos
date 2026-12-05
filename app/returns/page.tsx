@@ -9,6 +9,11 @@ import { useAuth } from '@/hooks/use-auth';
 
 export default function ReturnsPage() {
   const { session } = useAuth();
+  const userRecord = useLiveQuery(
+    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    [session?.userId]
+  );
+  const canDeleteSales = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('delete_sales');
   const [search, setSearch] = useState('');
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [returnItems, setReturnItems] = useState<Record<string, number>>({});
@@ -39,7 +44,7 @@ export default function ReturnsPage() {
   const openReturn = (sale: Sale) => {
     setSelectedSale(sale);
     const defaults: Record<string, number> = {};
-    sale.items.forEach(i => { defaults[i.productId] = i.quantity; });
+    sale.items.forEach(i => { defaults[i.productId] = Math.max(0, i.quantity - ((sale.returnedItems ?? {})[i.productId] || 0)); });
     setReturnItems(defaults);
     setReturnReason('');
     setDone(false);
@@ -64,7 +69,10 @@ export default function ReturnsPage() {
   };
 
   const updateReturnQty = (productId: string, qty: number) => {
-    const next = { ...returnItems, [productId]: qty };
+    const original = selectedSale?.items.find(i => i.productId === productId);
+    const already = (selectedSale?.returnedItems ?? {})[productId] || 0;
+    const remaining = Math.max(0, (original?.quantity || 0) - already);
+    const next = { ...returnItems, [productId]: Math.min(remaining, Math.max(0, qty)) };
     setReturnItems(next);
     setRefundAmount(calcRefund(next));
   };
@@ -73,8 +81,11 @@ export default function ReturnsPage() {
   const handleDeleteSale = async (sale: Sale) => {
     if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock ပြန်တိုးပေးမည်`)) return;
     for (const item of sale.items) {
-      const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, { stock: p.stock + item.quantity });
+      if (item.productId.startsWith('svc_')) continue;
+      const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+      const pcs = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+      const p = await db.products.get(realProductId);
+      if (p) await db.products.update(realProductId, { stock: p.stock + pcs });
     }
     if (sale.customerId) {
       const cust = await db.customers.get(sale.customerId);
@@ -88,36 +99,57 @@ export default function ReturnsPage() {
 
   const handleReturn = async () => {
     if (!selectedSale?.id) return;
-    const totalQty = Object.values(returnItems).reduce((s, q) => s + q, 0);
+    // Cap each item at the not-yet-returned quantity.
+    const cappedReturnItems: Record<string, number> = {};
+    selectedSale.items.forEach(i => {
+      const already = (selectedSale.returnedItems ?? {})[i.productId] || 0;
+      cappedReturnItems[i.productId] = Math.min(returnItems[i.productId] || 0, Math.max(0, i.quantity - already));
+    });
+    const totalQty = Object.values(cappedReturnItems).reduce((s, q) => s + q, 0);
     if (totalQty === 0) return alert('ပြန်ပေးသည့် ပစ္စည်း မရွေးရသေးပါ');
+    const cappedRefund = calcRefund(cappedReturnItems);
 
     const returnSaleItems = selectedSale.items
-      .filter(i => (returnItems[i.productId] || 0) > 0)
-      .map(i => ({ ...i, quantity: returnItems[i.productId] }));
+      .filter(i => (cappedReturnItems[i.productId] || 0) > 0)
+      .map(i => ({ ...i, quantity: cappedReturnItems[i.productId] }));
 
     await db.sales.add({
-      ...selectedSale, id: undefined,
+      ...selectedSale, id: undefined, returnedItems: undefined,
       items: returnSaleItems,
-      total: -refundAmount, subtotal: -refundAmount,
+      total: -cappedRefund, subtotal: -cappedRefund,
       discountAmount: 0, discountValue: 0, pointsEarned: 0, pointsRedeemed: 0,
       createdAt: Date.now(), synced: 0,
       createdBy: session?.username ?? 'unknown',
       isReturn: true, returnReason, originalSaleId: selectedSale.id,
     } as Sale & { isReturn: boolean; returnReason: string; originalSaleId: string });
 
+    const mergedReturnedItems: Record<string, number> = { ...(selectedSale.returnedItems ?? {}) };
+    selectedSale.items.forEach(i => {
+      mergedReturnedItems[i.productId] = ((selectedSale.returnedItems ?? {})[i.productId] || 0) + (cappedReturnItems[i.productId] || 0);
+    });
+    await db.sales.update(selectedSale.id, { returnedItems: mergedReturnedItems });
+
     if (restockItems) {
       for (const item of returnSaleItems) {
-        const p = await db.products.get(item.productId);
-        if (p) await db.products.update(item.productId, { stock: p.stock + item.quantity });
+        if (item.productId.startsWith('svc_')) continue;
+        const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+        const pcs = item.isBatch ? item.quantity * (item.batchSize ?? 1) : item.quantity;
+        const p = await db.products.get(realProductId);
+        if (p) await db.products.update(realProductId, { stock: p.stock + pcs });
       }
     }
 
-    if (selectedSale.customerId && selectedSale.pointsEarned > 0) {
+    if (selectedSale.customerId) {
       const cust = await db.customers.get(selectedSale.customerId);
-      if (cust) await db.customers.update(selectedSale.customerId, {
-        points: Math.max(0, cust.points - selectedSale.pointsEarned),
-        totalSpent: Math.max(0, cust.totalSpent - refundAmount),
-      });
+      if (cust) {
+        const pointsToDeduct = selectedSale.total > 0
+          ? Math.round((selectedSale.pointsEarned || 0) * cappedRefund / selectedSale.total)
+          : 0;
+        await db.customers.update(selectedSale.customerId, {
+          points: Math.max(0, cust.points - Math.min(pointsToDeduct, cust.points)),
+          totalSpent: Math.max(0, cust.totalSpent - cappedRefund),
+        });
+      }
     }
 
     setDone(true);
@@ -192,11 +224,13 @@ export default function ReturnsPage() {
                     style={{ background: 'var(--ink)', color: 'var(--gold-pale)' }}>
                     <RotateCcw size={10} /> Return
                   </button>
+                  {canDeleteSales && (
                   <button onClick={() => handleDeleteSale(sale)}
                     className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all"
                     title="မှားရောင်းမိ — လုံးဝဖျက်မည်">
                     <Trash2 size={14} />
                   </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -230,7 +264,7 @@ export default function ReturnsPage() {
                         <button onClick={() => updateReturnQty(item.productId, Math.max(0, (returnItems[item.productId] || 0) - 1))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>−</button>
                         <span className="w-5 text-center font-mono font-black text-sm" style={{ color: 'var(--ink)' }}>{returnItems[item.productId] || 0}</span>
-                        <button onClick={() => updateReturnQty(item.productId, Math.min(item.quantity, (returnItems[item.productId] || 0) + 1))}
+                        <button onClick={() => updateReturnQty(item.productId, Math.min(Math.max(0, item.quantity - ((selectedSale.returnedItems ?? {})[item.productId] || 0)), (returnItems[item.productId] || 0) + 1))}
                           className="w-6 h-6 flex items-center justify-center font-black text-lg hover:opacity-70" style={{ color: 'var(--ink)' }}>+</button>
                       </div>
                     </div>
@@ -271,8 +305,8 @@ export default function ReturnsPage() {
                 <div className="flex gap-3">
                   <button onClick={closeModal} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border"
                     style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
-                  <button onClick={handleReturn}
-                    className="flex-1 py-3.5 bg-red-600 text-white rounded-xl font-black uppercase tracking-widest text-xs hover:bg-red-700">
+                  <button onClick={handleReturn} disabled={!canDeleteSales}
+                    className="flex-1 py-3.5 bg-red-600 text-white rounded-xl font-black uppercase tracking-widest text-xs hover:bg-red-700 disabled:opacity-40">
                     Return မှတ်မည်
                   </button>
                 </div>

@@ -14,6 +14,7 @@ export default function CashPage() {
   const sessions = useLiveQuery(() => db.cashSessions.orderBy('openedAt').reverse().toArray());
   const sales = useLiveQuery(() => db.sales.toArray());
   const expenses = useLiveQuery(() => db.expenses.toArray());
+  const credits = useLiveQuery(() => db.credits.toArray());
 
   const [openingCash, setOpeningCash] = useState('');
   const [closingCash, setClosingCash] = useState('');
@@ -31,16 +32,18 @@ export default function CashPage() {
     const daySales = sales.filter(s => s.createdAt >= from && s.createdAt <= to);
     const cashSales = daySales.filter(s => (s.paymentMethod as string) === 'cash').reduce((s, x) => s + x.total, 0);
     const kpaySales = daySales.filter(s => (s.paymentMethod as string) === 'kpay').reduce((s, x) => s + x.total, 0);
-    const creditSales = daySales.filter(s => (s.paymentMethod as string) === 'credit' || (s.paymentMethod as string) === 'card').reduce((s, x) => s + x.total, 0);
+    const cardSales = daySales.filter(s => (s.paymentMethod as string) === 'card').reduce((s, x) => s + x.total, 0);
+    const creditsTotal = (credits || []).filter(c => c.creditType === 'sale' && c.createdAt >= from && c.createdAt <= to).reduce((s, x) => s + x.total, 0);
     const totalSales = daySales.reduce((s, x) => s + x.total, 0);
     const dayExpenses = (expenses || []).filter(e => e.createdAt >= from && e.createdAt <= to)
       .reduce((s, e) => s + e.amount, 0);
     const expectedCash = activeSession.openingCash + cashSales - dayExpenses;
-    return { cashSales, kpaySales, creditSales, totalSales, dayExpenses, expectedCash, count: daySales.length };
-  }, [activeSession, sales, expenses]);
+    return { cashSales, kpaySales, cardSales, creditsTotal, totalSales, dayExpenses, expectedCash, count: daySales.length };
+  }, [activeSession, sales, expenses, credits]);
 
   const openSession = async () => {
     if (!openingCash) return;
+    if (activeSession) return;
     await db.cashSessions.add({
       openedBy: session?.username ?? 'admin',
       openedAt: Date.now(),
@@ -79,7 +82,8 @@ export default function CashPage() {
         <div class="row"><span>ရောင်းအားစုစုပေါင်း (${sessionStats.count} ကြိမ်)</span><span>${fmt(sessionStats.totalSales)} Ks</span></div>
         <div class="row"><span>— Cash</span><span>${fmt(sessionStats.cashSales)} Ks</span></div>
         <div class="row"><span>— KPay</span><span>${fmt(sessionStats.kpaySales)} Ks</span></div>
-        <div class="row"><span>— ကြွေး</span><span>${fmt(sessionStats.creditSales)} Ks</span></div>
+        <div class="row"><span>— Card</span><span>${fmt(sessionStats.cardSales)} Ks</span></div>
+        <div class="row"><span>— အကြွေးရောင်း</span><span>${fmt(sessionStats.creditsTotal)} Ks</span></div>
         <div class="row"><span>ကုန်ကျစရိတ်</span><span>-${fmt(sessionStats.dayExpenses)} Ks</span></div>
         <div class="line"/>
         <div class="row bold"><span>ရှိသင့်သော Cash</span><span>${fmt(sessionStats.expectedCash)} Ks</span></div>
@@ -119,7 +123,8 @@ export default function CashPage() {
                 { label: 'ရောင်းအားစုစုပေါင်း', value: sessionStats.totalSales, color: 'var(--gold)' },
                 { label: 'Cash ရောင်း', value: sessionStats.cashSales, color: 'var(--ink)' },
                 { label: 'KPay ရောင်း', value: sessionStats.kpaySales, color: 'var(--ink)' },
-                { label: 'ကြွေးရောင်း', value: sessionStats.creditSales, color: '#f59e0b' },
+                { label: 'Card ရောင်း', value: sessionStats.cardSales, color: 'var(--ink)' },
+                { label: 'အကြွေးရောင်း', value: sessionStats.creditsTotal, color: '#f59e0b' },
                 { label: 'ကုန်ကျစရိတ်', value: sessionStats.dayExpenses, color: '#ef4444' },
                 { label: 'ရှိသင့်သော Cash', value: sessionStats.expectedCash, color: 'var(--gold)', bold: true },
                 { label: 'ရောင်းကြိမ်', value: sessionStats.count, color: 'var(--ink)', unit: 'ကြိမ်' },
