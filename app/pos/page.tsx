@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth } from '@/hooks/use-auth';
-import Image from 'next/image';
+// KPay QR and logos render as plain <img> (section 6.4): the QR and
+// logo may be Cloudinary URLs, and next/image has no remotePatterns.
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 
 // ── Receipt print (settings-aware, HTML-based) ────────────────
@@ -40,7 +41,7 @@ body { font-family: 'Courier New', monospace; font-size: ${fontSize}; width: ${w
 .row.sub span:first-child { padding-left: 10px; }
 img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }
 </style></head><body>
-${settings.shopLogo ? `<img class="logo" src="${settings.shopLogo}" />` : ''}
+${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
 <div class="c b">${escapeHtml(settings.shopName)}</div>
 <div class="c b">မီးဖိုချောင်</div>
 <div class="line"></div>
@@ -101,7 +102,7 @@ body { font-family: 'Courier New', monospace; font-size: ${fontSize}; width: ${w
 .row.sub span:first-child { padding-left: 10px; }
 img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }
 </style></head><body>
-${settings.shopLogo ? `<img class="logo" src="${settings.shopLogo}" />` : ''}
+${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
 <div class="c b">${escapeHtml(settings.shopName)}</div>
 ${settings.shopAddress ? `<div class="c" style="font-size:0.9em">${escapeHtml(settings.shopAddress)}</div>` : ''}
 ${settings.shopPhone ? `<div class="c" style="font-size:0.9em">Ph: ${escapeHtml(settings.shopPhone)}</div>` : ''}
@@ -176,9 +177,9 @@ const ProductCard = React.memo(function ProductCard({ product, onAdd, onAddBatch
         disabled={outOfStock}
         className="w-full p-3 text-left transition-colors active:scale-95"
       >
-      {product.imageBase64 && (
+      {(product.imageUrl || product.imageBase64) && (
         <div className="w-full h-16 rounded-lg overflow-hidden mb-2 -mx-0">
-          <img src={product.imageBase64} className="w-full h-full object-cover" />
+          <img src={product.imageUrl || product.imageBase64} data-fallback={product.imageBase64 || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="w-full h-full object-cover" />
         </div>
       )}
       <div className="flex items-center gap-1 mb-1">
@@ -225,9 +226,9 @@ function Modal({ open, onClose, title, children }: { open: boolean; onClose: () 
 }
 
 // ── KPay Info Modal ───────────────────────────────────────────
-function KPayModal({ open, onClose, total, kpayPhone, kpayName, kpayQr }: {
+function KPayModal({ open, onClose, total, kpayPhone, kpayName, kpayQr, kpayQrFallback }: {
   open: boolean; onClose: () => void; total: number;
-  kpayPhone: string; kpayName: string; kpayQr: string;
+  kpayPhone: string; kpayName: string; kpayQr: string; kpayQrFallback?: string;
 }) {
   return (
     <Modal open={open} onClose={onClose}>
@@ -244,7 +245,7 @@ function KPayModal({ open, onClose, total, kpayPhone, kpayName, kpayQr }: {
           {kpayName && <p className="text-sm font-bold text-green-700">{kpayName}</p>}
           {kpayQr ? (
             <div className="relative w-48 h-48 mx-auto rounded-xl overflow-hidden border-4 border-white shadow">
-              <Image src={kpayQr} alt="KPay QR" fill className="object-contain" />
+              <img src={kpayQr} alt="KPay QR" data-fallback={kpayQrFallback || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="absolute inset-0 h-full w-full object-contain" />
             </div>
           ) : (
             <div className="w-48 h-48 mx-auto bg-white rounded-xl flex items-center justify-center border-2 border-dashed border-green-300">
@@ -286,6 +287,7 @@ export default function PosPage() {
   const [kpayPhone, setKpayPhone] = useState('');
   const [kpayName, setKpayName] = useState('');
   const [kpayQr, setKpayQr] = useState('');
+  const [kpayQrFallback, setKpayQrFallback] = useState('');
 
   // Tax + points settings (from Settings)
   const [taxEnabled, setTaxEnabled] = useState(false);
@@ -341,7 +343,8 @@ export default function PosPage() {
       setModules(s.modules ?? DEFAULT_MODULES);
       setKpayPhone(s.kpayPhone);
       setKpayName(s.kpayName);
-      setKpayQr(s.kpayQrImage);
+      setKpayQr(s.kpayQrImageUrl || s.kpayQrImage);
+      setKpayQrFallback(s.kpayQrImage);
       setTaxEnabled(s.taxEnabled ?? false);
       setTaxPct(s.taxPct ?? 0);
       setPointsPerAmount(s.pointsPerAmount > 0 ? s.pointsPerAmount : 1000);
@@ -1628,6 +1631,7 @@ export default function PosPage() {
         kpayPhone={kpayPhone}
         kpayName={kpayName}
         kpayQr={kpayQr}
+        kpayQrFallback={kpayQrFallback}
       />
 
       {/* Service Item Modal */}

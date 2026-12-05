@@ -11,11 +11,7 @@ import { useAuth } from '@/hooks/use-auth';
 
 export default function ReturnsPage() {
   const { session } = useAuth();
-  const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
-    [session?.userId]
-  );
-  const canDeleteSales = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('delete_sales');
+  const canDeleteSales = session?.role === 'admin' || (session?.permissions ?? []).includes('delete_sales');
   const [search, setSearch] = useState('');
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
   const [returnItems, setReturnItems] = useState<Record<string, number>>({});
@@ -98,7 +94,7 @@ export default function ReturnsPage() {
     const needs = expandDeductions(sale.items, (id: string) => allProducts?.find((p: Product) => p.id === id));
     for (const need of needs) {
       const p = await db.products.get(need.productId);
-      if (p && !p.isService) await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) });
+      if (p && !p.isService) { await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(need.productId, need.amount, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
     }
     if (sale.customerId) {
       const cust = await db.customers.get(sale.customerId);
@@ -127,7 +123,7 @@ export default function ReturnsPage() {
       .map(i => ({ ...i, quantity: cappedReturnItems[lineKeyOf(i)] }));
 
     await db.sales.add({
-      ...selectedSale, id: undefined, returnedItems: undefined,
+      ...selectedSale, uid: undefined, id: undefined, returnedItems: undefined, updatedAt: Date.now(),
       items: returnSaleItems,
       total: -cappedRefund, subtotal: -cappedRefund,
       discountAmount: 0, discountValue: 0, pointsEarned: 0, pointsRedeemed: 0,
@@ -155,7 +151,8 @@ export default function ReturnsPage() {
         const factor = item.isBatch
           ? (item.batchSize ?? 1)
           : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
-        await db.products.update(realProductId, { stock: roundQty(p.stock + item.quantity * factor) });
+        await db.products.update(realProductId, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
+        try { const m = await import('@/lib/sync'); await m.recordStockDelta(realProductId, item.quantity * factor, p.stock); } catch { /* absolute-value outbox entry already queued */ }
       }
     }
 

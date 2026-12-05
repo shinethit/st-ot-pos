@@ -26,7 +26,7 @@ const display = Playfair_Display({
 
 export const metadata: Metadata = {
   title: 'Shine Thit Shop Management',
-  description: 'ဆိုင်စီမံခန့်ခွဲမှု စနစ် — Offline-first, cloud-synced.',
+  description: 'ဆိုင်စီမံခန့်ခွဲမှု စနစ် — Offline-first, cloud sync ချိတ်ဆက်နိုင်သည်။',
   manifest: '/api/manifest',
   appleWebApp: {
     capable: true,

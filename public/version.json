@@ -1,15 +1,11 @@
 {
-  "version": "2.4",
-  "buildNumber": 5,
+  "version": "2.5",
+  "buildNumber": 6,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ကျောင်းလခ Module ထည့်ထားပါတယ် — လခပုံစံ၊ ကျောင်းသားစာရင်း၊ လခထုတ်ခြင်း၊ ငွေသွင်းခြင်း၊ ကြွေးကျန်ကို လခ စာမျက်နှာမှာ လုပ်နိုင်ပါပြီ။",
-    "သင်တန်း Module ထည့်ထားပါတယ် — သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်ကို သင်တန်း စာမျက်နှာမှာ လုပ်နိုင်ပါပြီ။",
-    "Module တွေကို Settings မှာ အချိန်မရွေး ဖွင့်/ပိတ်နိုင်ပြီး၊ ပိတ်ထားတဲ့ Module ရဲ့ ခလုတ်တွေ ပျောက်သွားမယ်၊ Data တွေ မပျက်ပါ။"
+    "Cloud Sync ထည့်ထားပါတယ် — ဆိုင်အကောင့်ဖြင့် ဝင်ပြီး စက်အများအပြားမှာ ဒေတာတူညီစွာ သုံးနိုင်ပြီ၊ ဓာတ်ပုံများကို Cloud တွင် သိမ်းပါပြီ။"
   ],
   "changesEn": [
-    "The Fees module was added: fee plans, a student roster, bill issue, payments and arrears now live on the Fees page.",
-    "The Courses module was added: courses, batches, sign-ups and seat limits now live on the Courses page.",
-    "Both modules can be switched on or off at any time in Settings; switching one off hides only its entry buttons and never deletes data."
+    "Cloud sync was added — sign in with a shop account to use the same data on multiple devices, and photos are now stored in the cloud."
   ]
 }

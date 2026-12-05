@@ -12,7 +12,7 @@ import {
 import { useAuth } from '@/hooks/use-auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type ShopModules } from '@/lib/db';
-import Image from 'next/image';
+import { photoSrc } from '@/lib/cloudinary';
 
 const NAV = [
   {
@@ -70,13 +70,9 @@ const NAV = [
 
 export function Sidebar({ onClose }: { onClose?: () => void }) {
   const pathname = usePathname();
-  const { session, logout } = useAuth();
+  const { session, logout, switchStaff } = useAuth();
   const isAdmin = session?.role === 'admin';
-  const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
-    [session?.userId]
-  );
-  const sessionPerms: string[] = userRecord?.permissions ?? [];
+  const sessionPerms: string[] = session?.permissions ?? [];
   const canSee = (perm: string | null) => !perm || isAdmin || sessionPerms.includes(perm);
 
   // Load shop settings for branding
@@ -85,6 +81,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
   const shopName = settings?.shopName;
   const shopLogo = settings?.shopLogo;
+  const logoSrc = photoSrc(settings?.shopLogoUrl, shopLogo);
   const shopCategory = (settings as (typeof settings & { shopCategory?: string }) | undefined)?.shopCategory;
 
   return (
@@ -119,11 +116,10 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
       {shopName && shopName !== 'My Shop' && (
         <div className="mx-3 mt-3 px-3 py-2.5 rounded-xl flex items-center gap-3"
           style={{ background: 'rgba(197,162,74,0.07)', border: '1px solid rgba(197,162,74,0.14)' }}>
-          {shopLogo ? (
+          {logoSrc ? (
             <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 border"
               style={{ borderColor: 'var(--gold-border)' }}>
-              <Image src={shopLogo} alt={shopName} width={36} height={36}
-                className="w-full h-full object-cover" />
+              <img src={logoSrc} alt={shopName} data-fallback={shopLogo || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="w-full h-full object-cover" />
             </div>
           ) : (
             <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 font-black text-sm"
@@ -183,6 +179,11 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 {session.role}
               </div>
             </div>
+            <button onClick={switchStaff} title="ဝန်ထမ်းပြောင်းမည်"
+              className="p-1.5 rounded-lg transition-colors hover:bg-white/5 group shrink-0">
+              <Users size={13} className="group-hover:text-amber-300"
+                style={{ color: 'rgba(242,237,216,0.3)' }} />
+            </button>
             <button onClick={logout} title="ထွက်မည်"
               className="p-1.5 rounded-lg transition-colors hover:bg-red-500/10 group shrink-0">
               <LogOut size={13} className="group-hover:text-red-400"

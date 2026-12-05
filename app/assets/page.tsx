@@ -56,7 +56,7 @@ function PhotoCapture({ value, onChange }: { value?: string; onChange: (v?: stri
   };
   if (value) return (
     <div className="relative w-full h-32 rounded-xl overflow-hidden border" style={{ borderColor: 'var(--line)' }}>
-      <img src={`data:image/jpeg;base64,${value}`} className="w-full h-full object-cover" />
+      <img src={value.indexOf('http') === 0 || value.indexOf('data:') === 0 ? value : 'data:image/jpeg;base64,' + value} className="w-full h-full object-cover" />
       <button onClick={() => onChange(undefined)} className="absolute top-2 right-2 p-1 rounded-full bg-red-500 text-white"><X size={12} /></button>
     </div>
   );
@@ -95,7 +95,7 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
     asset?.warrantyExpiry ? format(new Date(asset.warrantyExpiry), 'yyyy-MM-dd') : ''
   );
   const [notes, setNotes] = useState(asset?.notes ?? '');
-  const [image, setImage] = useState<string | undefined>(asset?.imageBase64);
+  const [image, setImage] = useState<string | undefined>(asset?.imageUrl || asset?.imageBase64);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,12 +109,19 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
       depreciationYears: deprecYears ? parseInt(deprecYears) : undefined,
       warrantyExpiry: warranty ? new Date(warranty).getTime() : undefined,
       notes: notes.trim() || undefined,
-      imageBase64: image,
+      imageBase64: image && image.indexOf('http') === 0 ? asset?.imageBase64 : image,
+      imageUrl: image && image.indexOf('http') === 0 ? image : undefined,
+      imagePublicId: image && image.indexOf('http') === 0 ? asset?.imagePublicId : undefined,
+      imagePending: image != null && image.indexOf('http') !== 0,
       createdAt: asset?.createdAt ?? Date.now(),
       updatedAt: Date.now(),
     };
-    if (asset?.id) await db.assets.update(asset.id, data);
-    else await db.assets.add(data);
+    let savedId: number | undefined;
+    if (asset?.id) { await db.assets.update(asset.id, data); savedId = asset.id; }
+    else savedId = await db.assets.add(data);
+    if (image && image.indexOf('http') !== 0 && savedId != null) {
+      try { const m = await import('@/lib/cloudinary'); const row = await db.assets.get(savedId); if (row?.uid) await m.schedulePhotoUpload('assets', row.uid, 'data:image/jpeg;base64,' + image); } catch { /* pending marker stays; the migration job retries */ }
+    }
     onClose();
   };
 
@@ -452,8 +459,10 @@ export default function AssetsPage() {
             <div key={asset.id} className="rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
               <div className="flex items-center gap-3 p-4">
                 {/* Thumbnail */}
-                {asset.imageBase64 ? (
-                  <img src={`data:image/jpeg;base64,${asset.imageBase64}`}
+                {(asset.imageUrl || asset.imageBase64) ? (
+                  <img src={asset.imageUrl || ('data:image/jpeg;base64,' + asset.imageBase64)}
+                    data-fallback={asset.imageBase64 ? 'data:image/jpeg;base64,' + asset.imageBase64 : ''}
+                    onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }}
                     className="w-12 h-12 rounded-xl object-cover shrink-0" />
                 ) : (
                   <div className="w-12 h-12 rounded-xl flex items-center justify-center text-xl shrink-0"

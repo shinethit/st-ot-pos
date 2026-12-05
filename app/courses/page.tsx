@@ -71,7 +71,7 @@ async function printEnrollmentReceipt(enr: Enrollment, payments: FeePayment[], s
   }
   const html = '<!DOCTYPE html><html><head><title>Enrollment Receipt</title>'
     + '<style>@page { size: ' + w + ' auto; margin: 4mm; } * { box-sizing: border-box; } body { font-family: "Courier New", monospace; font-size: ' + fontSize + '; width: ' + w + '; margin: 0 auto; padding: 6px; background: #fff; } .c { text-align: center; } .b { font-weight: bold; } .line { border-top: 1px dashed #000; margin: 5px 0; } .row { display: flex; justify-content: space-between; gap: 8px; } .row span:last-child { text-align: right; white-space: nowrap; } img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }</style></head><body>'
-    + (settings.shopLogo ? '<img class="logo" src="' + settings.shopLogo + '" />' : '')
+    + ((settings.shopLogoUrl || settings.shopLogo) ? '<img class="logo" src="' + (settings.shopLogoUrl || settings.shopLogo) + '" />' : '')
     + '<div class="c b">' + escapeHtml(settings.shopName) + '</div>'
     + '<div class="c b">အပ်နှံမှု ပြေစာ / Enrollment Receipt</div>'
     + (settings.shopAddress ? '<div class="c" style="font-size:0.9em">' + escapeHtml(settings.shopAddress) + '</div>' : '')

@@ -203,7 +203,11 @@ export interface Product {
   category: string;
   markupPct?: number;        // per-product markup override (e.g. 30 = 30%)
   expiryDate?: number;       // unix timestamp of expiry
-  imageBase64?: string;      // product photo
+  imageBase64?: string;      // local photo bytes (offline fallback)
+  imageUrl?: string;         // Cloudinary URL (preferred when online)
+  imagePublicId?: string;
+  imagePending?: boolean;    // local bytes waiting for a Cloudinary upload
+  uid?: string;
   isService?: boolean;
   reorderPoint?: number;     // alert when stock <= this
   barcodeEnabled?: boolean;
@@ -290,7 +294,11 @@ export interface Asset {
   depreciationYears?: number; // useful life in years (for straight-line)
   warrantyExpiry?: number;    // unix timestamp
   notes?: string;
-  imageBase64?: string;
+  imageBase64?: string;      // bare base64 (offline fallback; prefix added at display)
+  imageUrl?: string;         // Cloudinary URL (preferred when online)
+  imagePublicId?: string;
+  imagePending?: boolean;
+  uid?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -336,6 +344,11 @@ export interface Sale {
   createdAt: number;
   synced: number;
   createdBy: string;
+  uid?: string;              // Firestore doc id (section 4.3)
+  updatedAt?: number;        // client-stamped ms, LWW clock (section 5.4)
+  isReturn?: boolean;
+  returnReason?: string;
+  originalSaleId?: string;
 }
 
 export interface SaleItem {
@@ -366,8 +379,14 @@ export interface InventoryVoucher {
   supplierPhone?: string;
   supplierNote?: string;
   photoBase64?: string;
+  photoUrl?: string;         // Cloudinary URL (preferred when online)
+  photoPublicId?: string;
+  photoPending?: boolean;    // local bytes waiting for a Cloudinary upload
+  supplierAddress?: string;
   createdAt: number;
   synced: number;
+  uid?: string;
+  updatedAt?: number;
 }
 
 export interface VoucherItem {
@@ -380,14 +399,37 @@ export interface VoucherItem {
 
 export interface User {
   id?: string;
+  staffId?: string;          // Firestore staff doc id (staff_<username>); absent on legacy rows cleared at upgrade
   username: string;
-  pin: string;
   role: 'admin' | 'cashier' | 'manager';
   permissions: string[];
+  pinSalt?: string;          // base64 PBKDF2 salt (section 3.6); never the PIN itself
+  pinHash?: string;          // base64 PBKDF2 hash (section 3.6)
+  pinKdf?: string;           // 'pbkdf2-sha256'
+  pinIterations?: number;
+  lockedUntil?: number;      // unix ms; PIN login refused while in the future
+  active: boolean;
+  lastLoginAt?: number;
   createdAt: number;
+  updatedAt?: number;
+  uid?: string;              // sync identity (= staffId for staff rows when present)
 }
 
-export interface SyncLog {
+export interface SyncQueueEntry {
+  id?: number;
+  table: string;             // Dexie table name
+  uid: string;               // Firestore doc id
+  op: 'upsert' | 'delete';
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+  nextRetryAt?: number;
+  delta?: number;            // stock delta (products only, section 5.4)
+  baseStock?: number;        // stock the delta was computed from
+  baseUpdatedAt?: number;    // updatedAt the write replaced (staff LWW discard)
+}
+
+export interface SyncLog {  // append-only log (never synced)
   id?: number;
   lastSync: number;
   status: 'success' | 'error';
@@ -405,9 +447,8 @@ export interface Expense {
 
 export interface AuthSession {
   id?: number;
-  userId: string;
-  username: string;
-  role: 'admin' | 'cashier' | 'manager';
+  staffId: string;           // staff doc id, or '__owner__' for the provisional owner identity
+  shopUid: string;           // Firebase Auth UID of the signed-in shop
   loginAt: number;
 }
 
@@ -427,6 +468,8 @@ export interface Credit {
   createdAt: number;
   createdBy: string;
   synced: number;
+  uid?: string;
+  updatedAt?: number;
 }
 
 export interface CreditPayment {
@@ -436,6 +479,8 @@ export interface CreditPayment {
   note?: string;
   createdAt: number;
   createdBy: string;
+  uid?: string;
+  updatedAt?: number;
 }
 
 // App Settings (Shop + KPay + Printer + Sync)
@@ -455,15 +500,21 @@ export interface ShopModules {
 export interface AppSettings {
   id?: number;
   // Shop identity
-  shopId: string;            // unique e.g. "SHOP001" — used in sync payload
+  shopId: string;            // display string only; cloud isolation uses cloudShopId
   shopName: string;
   shopAddress: string;
   shopPhone: string;
-  shopLogo: string;          // base64 image
+  shopLogo: string;          // base64 logo bytes (offline fallback)
+  shopLogoUrl: string;       // Cloudinary URL (preferred when online)
+  shopLogoPublicId?: string;
+  shopLogoPending?: boolean;
   // KPay
   kpayPhone: string;
   kpayName: string;
-  kpayQrImage: string;       // base64 QR image
+  kpayQrImage: string;       // base64 QR bytes (offline fallback)
+  kpayQrImageUrl: string;    // Cloudinary URL (preferred when online)
+  kpayQrPublicId?: string;
+  kpayQrPending?: boolean;
   // Printer
   paperSize: '80mm' | '58mm' | 'a5';
   showPrintPreview: boolean;
@@ -479,6 +530,9 @@ export interface AppSettings {
   taxPct: number;
   taxEnabled: boolean;
   barcodeEnabled: boolean;   // show/require barcode in inventory
+  cloudShopId: string;       // Firebase Auth UID of the bound shop ('' = never bound)
+  uid?: string;
+  updatedAt?: number;
 }
 
 export class PosDatabase extends Dexie {
@@ -508,6 +562,7 @@ export class PosDatabase extends Dexie {
   courses!: Table<Course>;
   courseBatches!: Table<CourseBatch>;
   enrollments!: Table<Enrollment>;
+  syncQueue!: Table<SyncQueueEntry>;
 
   constructor() {
     // Renamed in v2.1; pre-2.1 data is copied once at boot (see
@@ -659,31 +714,140 @@ export class PosDatabase extends Dexie {
       courseBatches: '++id, courseId, startDate, active',
       enrollments: '++id, batchId, studentId, customerId, status, createdAt',
     });
+
+    // Version 11 — v2.5 Firebase sync: one new table (syncQueue) and
+    // one new index (users.staffId). All other 26 store strings are
+    // byte-identical to version 10. No upgrade() function: the new
+    // table starts empty and the index builds itself. uid/updatedAt
+    // are schemaless payload fields, not indexes. The authSessions
+    // store string is intentionally unchanged (its rows now carry
+    // staffId/shopUid as schemaless payload; loginAt stays indexed).
+    this.version(11).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role, staffId',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
+      feePlans: '++id, grade, active',
+      students: '++id, studentId, grade, guardianPhone, name',
+      feeBills: '++id, studentId, status, dueDate, createdAt',
+      feePayments: '++id, billId, enrollmentId, createdAt',
+      courses: '++id, name, active',
+      courseBatches: '++id, courseId, startDate, active',
+      enrollments: '++id, batchId, studentId, customerId, status, createdAt',
+      syncQueue: '++id, table, uid, createdAt',
+    });
   }
 }
 
-export const db = new PosDatabase();
+export const db: PosDatabase = new PosDatabase(); // v2.5: sync outbox hooks follow
 
-// Auth helpers
-export async function hashPin(pin: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pin));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+// ── Sync outbox hooks (v2.5, section 5.5) ──
+// Every write to a synced table (except the staff mirror, whose writes
+// go through the one optimistic path in lib/sync.ts) appends an outbox
+// entry. Hooks never throw and never block the primary write: the
+// entry is written outside the app's transaction scope, and if the
+// primary transaction rolls back the pusher re-reads the row (or finds
+// it gone) and the entry is harmless. Download-path writes set
+// syncHookState.suppressed so remote rows never re-queue.
+export const syncHookState = { suppressed: false };
+export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments'];
+export function newSyncUid(): string {
+  try {
+    const c = (globalThis as any).crypto;
+    if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  } catch { /* fall through */ }
+  return 'uid_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1000000000).toString(36);
 }
+function enqueueHookEntry(table: string, uid: string, op: 'upsert' | 'delete'): void {
+  if (syncHookState.suppressed) return;
+  try {
+    void Dexie.ignoreTransaction(() => db.syncQueue.add({ table, uid, op, createdAt: Date.now(), attempts: 0 }).catch(() => undefined));
+  } catch { /* never break the primary write */ }
+}
+function hookUidFor(table: string, obj: Record<string, unknown>): string {
+  if (table === 'settings') return 'settings';
+  if (typeof obj.uid === 'string' && obj.uid) return obj.uid;
+  const uid = newSyncUid();
+  obj.uid = uid;
+  return uid;
+}
+function installSyncHooks(): void {
+  for (const table of SYNC_HOOK_TABLES) {
+    const t = (db as unknown as Record<string, Table<any>>)[table];
+    if (!t) continue;
+    t.hook('creating', (_primKey: any, obj: any) => {
+      try {
+        const row = obj as Record<string, unknown>;
+        const uid = hookUidFor(table, row);
+        if (row.updatedAt == null) row.updatedAt = Date.now();
+        enqueueHookEntry(table, uid, 'upsert');
+      } catch { /* never break the primary write */ }
+    });
+    t.hook('updating', (mods: any, _primKey: any, obj: any) => {
+      try {
+        if (syncHookState.suppressed) return;
+        const m = mods as Record<string, unknown>;
+        const row = obj as Record<string, unknown>;
+        let uid: string | null = null;
+        if (typeof row.uid === 'string' && row.uid) uid = row.uid;
+        else if (table === 'settings') uid = 'settings';
+        if (uid) {
+          if (m.updatedAt == null) m.updatedAt = Date.now();
+          enqueueHookEntry(table, uid, 'upsert');
+        } else {
+          const fresh = newSyncUid();
+          m.uid = fresh;
+          if (m.updatedAt == null) m.updatedAt = Date.now();
+          enqueueHookEntry(table, fresh, 'upsert');
+        }
+      } catch { /* never break the primary write */ }
+    });
+    t.hook('deleting', (_primKey: any, obj: any) => {
+      try {
+        if (syncHookState.suppressed) return;
+        const row = obj as Record<string, unknown>;
+        const uid = table === 'settings' ? 'settings' : (typeof row.uid === 'string' && row.uid ? row.uid : null);
+        if (uid) enqueueHookEntry(table, uid, 'delete');
+      } catch { /* never break the primary write */ }
+    });
+  }
+}
+installSyncHooks();
 
+// Staff-session helpers (v2.5, section 3.4). The session row keeps
+// ONLY staffId + shopUid + loginAt; username/role/permissions are read
+// LIVE from the staff mirror row, never snapshotted here. The old
+// unsalted-hash login helpers are deleted with the local PIN login.
 export async function getActiveSession(): Promise<AuthSession | undefined> {
   return db.authSessions.orderBy('loginAt').last();
 }
 
-export async function login(username: string, pin: string): Promise<AuthSession | null> {
-  const user = await db.users.where('username').equals(username).first();
-  if (!user) return null;
-  if (user.pin !== await hashPin(pin)) return null;
+export async function saveStaffSession(staffId: string, shopUid: string): Promise<AuthSession> {
   await db.authSessions.clear();
-  const id = await db.authSessions.add({ userId: user.id!, username: user.username, role: user.role, loginAt: Date.now() });
-  return db.authSessions.get(id) as Promise<AuthSession>;
+  const id = await db.authSessions.add({ staffId, shopUid, loginAt: Date.now() });
+  return (await db.authSessions.get(id)) as AuthSession;
 }
 
-export async function logout() {
+export async function clearStaffSessions(): Promise<void> {
+  await db.authSessions.clear();
+}
+
+export async function logout(): Promise<void> {
   await db.authSessions.clear();
 }
 
@@ -698,9 +862,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   shopAddress: '',
   shopPhone: '',
   shopLogo: '',
+  shopLogoUrl: '',
+  cloudShopId: '',
   kpayPhone: '',
   kpayName: '',
   kpayQrImage: '',
+  kpayQrImageUrl: '',
   paperSize: '80mm',
   showPrintPreview: true,
   receiptFooter: 'ကျေးဇူးတင်ပါသည်',

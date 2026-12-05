@@ -34,15 +34,16 @@ function PhotoCapture({
     }
   };
 
-  const capture = () => {
+  const capture = async () => {
     if (!videoRef.current || !canvasRef.current) return;
     const v = videoRef.current;
     const c = canvasRef.current;
     c.width = v.videoWidth;
     c.height = v.videoHeight;
     c.getContext('2d')?.drawImage(v, 0, 0);
-    onChange(c.toDataURL('image/jpeg', 0.8));
+    const raw = c.toDataURL('image/jpeg', 0.8);
     stopCam();
+    try { const m = await import('@/lib/cloudinary'); onChange(await m.downscaleDataUrl(raw, 1200, 0.8)); } catch { onChange(raw); }
   };
 
   const stopCam = () => {
@@ -55,7 +56,10 @@ function PhotoCapture({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = ev => onChange(ev.target?.result as string);
+    reader.onload = async ev => {
+      const raw = ev.target?.result as string;
+      try { const m = await import('@/lib/cloudinary'); onChange(await m.downscaleDataUrl(raw, 1200, 0.8)); } catch { onChange(raw); }
+    };
     reader.readAsDataURL(file);
   };
 
@@ -182,7 +186,7 @@ export default function VouchersPage() {
     if (!confirm(`ဘောင်ချာ "${voucher.voucherNo}" ကို ဖျက်မည်လား?\nStock ကို ပြန်နုတ်မည်ဖြစ်သည်။`)) return;
     for (const item of voucher.items) {
       const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, { stock: Math.max(0, roundQty(p.stock - item.quantity)) });
+      if (p) { await db.products.update(item.productId, { stock: Math.max(0, roundQty(p.stock - item.quantity)) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(item.productId, -item.quantity, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
     }
     await db.vouchers.delete(voucher.id!);
   };
@@ -202,21 +206,28 @@ export default function VouchersPage() {
   const handleSubmit = async () => {
     if (voucherItems.length === 0) return;
     const now = getNow();
-    await db.vouchers.add({
+    const voucherId = await db.vouchers.add({
       voucherNo: voucherNo || `VR-${now.toString().slice(-6)}`,
       items: voucherItems, totalCost,
       supplier, supplierPhone, supplierAddress, supplierNote,
       photoBase64,
+      photoPending: !!photoBase64,
       createdAt: now, synced: 0,
     } as Parameters<typeof db.vouchers.add>[0]);
     for (const item of voucherItems) {
       const p = await db.products.get(item.productId);
-      if (p) await db.products.update(item.productId, {
-        stock: roundQty(p.stock + item.quantity),
-        cost: item.purchasePrice,
-        lastPurchasePrice: item.purchasePrice,
-        updatedAt: now,
-      });
+      if (p) {
+        await db.products.update(item.productId, {
+          stock: roundQty(p.stock + item.quantity),
+          cost: item.purchasePrice,
+          lastPurchasePrice: item.purchasePrice,
+          updatedAt: now,
+        });
+        try { const m = await import('@/lib/sync'); await m.recordStockDelta(item.productId, item.quantity, p.stock); } catch { /* absolute-value outbox entry already queued */ }
+      }
+    }
+    if (photoBase64) {
+      try { const m = await import('@/lib/cloudinary'); const row = await db.vouchers.get(voucherId); if (row?.uid) await m.schedulePhotoUpload('vouchers', row.uid, photoBase64); } catch { /* pending marker stays; the migration job retries */ }
     }
     closeModal();
     alert('ဘောက်ချာ သိမ်းဆည်းပြီးပါပြီ။');
@@ -275,9 +286,9 @@ export default function VouchersPage() {
               </div>
               <div className="flex items-center justify-end gap-2">
                 {/* Photo preview button */}
-                {(voucher as InventoryVoucher).photoBase64 && (
+                {(voucher.photoUrl || (voucher as InventoryVoucher).photoBase64) && (
                   <button
-                    onClick={() => setPreviewPhoto((voucher as InventoryVoucher).photoBase64!)}
+                    onClick={() => setPreviewPhoto(voucher.photoUrl || (voucher as InventoryVoucher).photoBase64!)}
                     className="p-1.5 rounded-lg opacity-60 hover:opacity-100 transition-all"
                     style={{ color: 'var(--gold)' }} title="ဓါတ်ပုံကြည့်မည်">
                     <Eye size={14} />

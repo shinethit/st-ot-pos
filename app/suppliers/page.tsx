@@ -106,7 +106,7 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
     const order: Omit<PurchaseOrder, 'id'> = {
       supplierId: supplier.id, supplierName: supplier.name,
       items, totalCost: total, paid: paidNum, status,
-      notes: notes.trim(), createdBy: session?.username ?? 'admin',
+      notes: notes.trim(), createdBy: session?.username ?? 'unknown',
       createdAt: Date.now(), receivedAt: Date.now(),
     };
     await db.purchaseOrders.add(order);
@@ -120,6 +120,7 @@ function PurchaseModal({ supplier, onClose }: { supplier: Supplier; onClose: () 
           cost: item.costPerUnit,
           updatedAt: Date.now(),
         });
+        try { const m = await import('@/lib/sync'); await m.recordStockDelta(item.productId, item.qty, p.stock); } catch { /* absolute-value outbox entry already queued */ }
       }
     }
     // Update supplier balance

@@ -24,18 +24,22 @@ function PhotoCapture({ value, onChange }: { value?: string; onChange: (v: strin
       setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = s; }, 100);
     } catch { alert('Camera မရနိုင်ပါ'); }
   };
-  const capture = () => {
+  const capture = async () => {
     if (!videoRef.current || !canvasRef.current) return;
     const v = videoRef.current, c = canvasRef.current;
     c.width = v.videoWidth; c.height = v.videoHeight;
     c.getContext('2d')?.drawImage(v, 0, 0);
-    onChange(c.toDataURL('image/jpeg', 0.75));
+    const raw = c.toDataURL('image/jpeg', 0.8);
     stream?.getTracks().forEach(t => t.stop()); setStream(null); setShowCam(false);
+    try { const m = await import('@/lib/cloudinary'); onChange(await m.downscaleDataUrl(raw, 1200, 0.8)); } catch { onChange(raw); }
   };
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return;
     const reader = new FileReader();
-    reader.onload = ev => onChange(ev.target?.result as string);
+    reader.onload = async ev => {
+      const raw = ev.target?.result as string;
+      try { const m = await import('@/lib/cloudinary'); onChange(await m.downscaleDataUrl(raw, 1200, 0.8)); } catch { onChange(raw); }
+    };
     reader.readAsDataURL(file);
   };
 
@@ -99,7 +103,8 @@ function AdjustModal({ product, onClose, unitsOn }: { product: Product; onClose:
     if (n <= 0) return;
     const delta = mode === 'add' ? n : -n;
     const newStock = Math.max(0, roundQty(product.stock + delta));
-    await db.products.update(product.id!, { stock: newStock, updatedAt: Date.now() });
+    await db.products.update(product.id!, { updatedAt: Date.now(), stock: newStock });
+    try { const m = await import('@/lib/sync'); await m.recordStockDelta(product.id!, delta, product.stock); } catch { /* absolute-value outbox entry already queued */ }
     onClose();
   };
 
@@ -223,6 +228,7 @@ export default function InventoryPage() {
   const [fExpiry, setFExpiry] = useState('');
   const [fIsService, setFIsService] = useState(false);
   const [fImage, setFImage] = useState<string | undefined>();
+  const [fImageUrl, setFImageUrl] = useState<string | undefined>();
   const [fSku, setFSku] = useState('');
   const [fBatchEnabled, setFBatchEnabled] = useState(false);
   const [fBatchSize, setFBatchSize] = useState('');
@@ -283,6 +289,7 @@ export default function InventoryPage() {
       setFExpiry(product.expiryDate ? format(new Date(product.expiryDate), 'yyyy-MM-dd') : '');
       setFIsService(product.isService ?? false);
       setFImage(product.imageBase64);
+      setFImageUrl(product.imageUrl);
       setFSku(product.sku ?? '');
       setFBatchEnabled(product.batchEnabled ?? false);
       setFBatchSize(product.batchSize ? String(product.batchSize) : '');
@@ -302,7 +309,7 @@ export default function InventoryPage() {
     } else {
       setEditingProduct(null);
       setFName(''); setFBarcode(''); setFUnit(''); setFCategory('');
-      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFIsService(false); setFSku(nextSku()); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
+      setFStock('0'); setFCost(''); setFPrice(''); setFMarkup(''); setFExpiry(''); setFImage(undefined); setFImageUrl(undefined); setFIsService(false); setFSku(nextSku()); setFBatchEnabled(false); setFBatchSize(''); setFBatchUnit(''); setFBatchPrice('');
       setFHasRecipe(false); setFRecipe([]); setFModifierGroups([]); setFAllowDecimal(false); setFSellUnit(''); setFBasePerSellUnit(''); setFLabourRate('');
       setFUseLevels(false); setFLevels([]); setFEntryFactor(1);
     }
@@ -433,6 +440,9 @@ export default function InventoryPage() {
       markupPct: fMarkup !== '' ? parseFloat(fMarkup) : undefined,
       expiryDate: fExpiry ? new Date(fExpiry).getTime() : undefined,
       imageBase64: fImage,
+      imageUrl: fImageUrl,
+      imagePublicId: fImageUrl ? editingProduct?.imagePublicId : undefined,
+      imagePending: fImage != null && !fImageUrl,
       sku: fSku.trim() || undefined,
       isService: fHasRecipe ? false : fIsService,
       batchEnabled: batchOn,
@@ -452,8 +462,12 @@ export default function InventoryPage() {
         : editingProduct?.unitLevels,
       updatedAt: Date.now(),
     };
-    if (editingProduct?.id) await db.products.update(editingProduct.id, data);
-    else await db.products.add(data);
+    let savedId: string | undefined;
+    if (editingProduct?.id) { await db.products.update(editingProduct.id, data); savedId = editingProduct.id; }
+    else savedId = await db.products.add(data);
+    if (fImage && !fImageUrl && savedId) {
+      try { const m = await import('@/lib/cloudinary'); const row = await db.products.get(savedId); if (row?.uid && row.imageBase64) await m.schedulePhotoUpload('products', row.uid, row.imageBase64); } catch { /* pending marker stays; the migration job retries */ }
+    }
     setIsModalOpen(false);
   };
 
@@ -548,8 +562,8 @@ export default function InventoryPage() {
                     onMouseLeave={e => (e.currentTarget.style.background = expired ? 'rgba(239,68,68,0.04)' : '')}>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        {product.imageBase64 && (
-                          <img src={product.imageBase64} className="w-8 h-8 rounded-lg object-cover shrink-0" />
+                        {(product.imageUrl || product.imageBase64) && (
+                          <img src={product.imageUrl || product.imageBase64} data-fallback={product.imageBase64 || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="w-8 h-8 rounded-lg object-cover shrink-0" />
                         )}
                         <div>
                           <div className="flex items-center gap-1.5">
@@ -625,7 +639,7 @@ export default function InventoryPage() {
               {/* Product Photo */}
               <div>
                 <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပစ္စည်းဓါတ်ပုံ</label>
-                <PhotoCapture value={fImage} onChange={setFImage} />
+                <PhotoCapture value={fImageUrl || fImage} onChange={v => { setFImage(v); setFImageUrl(undefined); }} />
               </div>
 
               <div className="grid grid-cols-2 gap-3">

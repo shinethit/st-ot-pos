@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  db, type User, type AppSettings, type DiningTable, type ShopModules, hashPin,
+  db, type User, type AppSettings, type DiningTable, type ShopModules,
   getSettings, saveSettings, DEFAULT_SETTINGS,
 } from '@/lib/db';
+import { downscaleDataUrl, photoSrc, schedulePhotoUploadForSettings, startPhotoMigrationIfNeeded } from '@/lib/cloudinary';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
@@ -15,15 +16,21 @@ import {
   Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw,
   Layers,
 } from 'lucide-react';
-import Image from 'next/image';
+// Images here are local data URLs or Cloudinary URLs; plain <img> is
+// used throughout (section 6.4) so no remotePatterns config is needed.
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((res, rej) => {
+// Reads a file and downscales it client-side (1200px, JPEG 0.8,
+// section 6.1) so the stored base64 stays small; the full-resolution
+// original is never stored. Falls back to the raw data URL if the
+// downscaler cannot run.
+async function downscaleFile(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(r.result as string);
     r.onerror = rej;
     r.readAsDataURL(file);
   });
+  try { return await downscaleDataUrl(dataUrl, 1200, 0.8); } catch { return dataUrl; }
 }
 
 const ROLES = [
@@ -93,7 +100,7 @@ function Modal({ open, onClose, children }: { open: boolean; onClose: () => void
   );
 }
 
-function ImageUpload({ value, onChange, label }: { value: string; onChange: (b64: string) => void; label: string }) {
+function ImageUpload({ value, onChange, label, fallback }: { value: string; onChange: (b64: string) => void; label: string; fallback?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <div className="relative">
@@ -101,7 +108,7 @@ function ImageUpload({ value, onChange, label }: { value: string; onChange: (b64
         className="w-full border-2 border-dashed border-[#2C2420]/15 rounded-2xl overflow-hidden hover:border-[#8B6B4F]/40 transition-colors group">
         {value ? (
           <div className="relative h-24">
-            <Image src={value} alt={label} fill className="object-contain p-2" />
+            <img src={value} alt={label} data-fallback={fallback || ''} onError={e => { const t = e.currentTarget; const fb = t.getAttribute('data-fallback'); if (fb && t.src !== fb) t.src = fb; }} className="absolute inset-0 h-full w-full object-contain p-2" />
             <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center">
               <Upload size={18} className="text-white opacity-0 group-hover:opacity-100" />
             </div>
@@ -122,7 +129,7 @@ function ImageUpload({ value, onChange, label }: { value: string; onChange: (b64
       <input ref={ref} type="file" accept="image/*" className="hidden"
         onChange={async e => {
           const f = e.target.files?.[0];
-          if (f) onChange(await fileToBase64(f));
+          if (f) onChange(await downscaleFile(f));
           e.target.value = '';
         }} />
     </div>
@@ -162,7 +169,7 @@ const GIT_HISTORY: { date: string; lines: string[] }[] = [
 ];
 
 export default function SettingsPage() {
-  const { session } = useAuth();
+  const { session, shop, shopState, uploadState, signOutShop, triggerUpload } = useAuth();
   const isAdmin = session?.role === 'admin';
   const [customPerms, setCustomPerms] = React.useState<PermKey[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -317,35 +324,49 @@ export default function SettingsPage() {
     e.preventDefault();
     setPinMsg(null);
     if (!session) return setPinMsg({ type: 'error', text: 'ဝင်ရောက်ထားခြင်း မရှိပါ' });
-    if (!/^\d{4}$/.test(newPin)) return setPinMsg({ type: 'error', text: 'PIN ၄ လုံး တိတိ ဖြစ်ရမည်' });
+    if (!/^\d{8}$/.test(newPin)) return setPinMsg({ type: 'error', text: 'PIN ၈ လုံး တိတိ ဖြစ်ရမည်' });
     if (newPin !== confirmPin) return setPinMsg({ type: 'error', text: 'PIN မကိုက်ညီပါ' });
-    const user = await db.users.where('username').equals(session.username).first();
-    if (!user) return;
-    if (user.pin !== await hashPin(currentPin)) return setPinMsg({ type: 'error', text: 'လက်ရှိ PIN မမှန်ပါ' });
-    await db.users.update(user.id!, { pin: await hashPin(newPin) });
+    const syncMod = await import('@/lib/sync');
+    const res = await syncMod.changeOwnPin(session.staffId, currentPin, newPin);
+    if (!res.ok) {
+      if (res.lockedUntil) {
+        return setPinMsg({ type: 'error', text: 'PIN ၅ ကြိမ် မှားထားသည် — သော့ခတ်ထားသည်။ Master Admin မှ သော့ဖွင့်နိုင်သည်။' });
+      }
+      return setPinMsg({ type: 'error', text: 'လက်ရှိ PIN မမှန်ပါ' });
+    }
     setPinMsg({ type: 'ok', text: 'PIN ပြောင်းလဲပြီးပါပြီ' });
     setCurrentPin(''); setNewPin(''); setConfirmPin('');
   };
+
+  // Opening the modal LOADS the stored permissions into modal state
+  // (v2.5 fix for the pre-2.5 bug where edit always started empty).
+  const openUserModal = (user?: User) => {
+    setEditingUser(user ?? null);
+    setCustomPerms(user ? [...user.permissions] : [...(ROLE_DEFAULTS.cashier ?? ['pos'])]);
+    setIsUserModalOpen(true);
+  }; // openUserModal
 
   const handleUserSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const pin = fd.get('pin') as string;
     const role = fd.get('role') as User['role'];
-    let pinHash = editingUser?.pin ?? '';
-    if (!editingUser && !pin) return alert('PIN ၄ လုံး တိတိ ဖြစ်ရမည်');
-    if (pin) {
-      if (!/^\d{4}$/.test(pin)) return alert('PIN ၄ လုံး တိတိ ဖြစ်ရမည်');
-      pinHash = await hashPin(pin);
+    const username = (fd.get('username') as string).trim();
+    if (!username) return alert('အသုံးပြုသူအမည် ဖြည့်ပါ');
+    const perms = customPerms.length ? customPerms : ROLE_DEFAULTS[role] ?? ['pos'];
+    const syncMod = await import('@/lib/sync');
+    if (editingUser?.id) {
+      const res = await syncMod.updateStaffMember(editingUser.id, {
+        username, role, permissions: perms,
+        ...(pin ? { pin } : {}),
+      });
+      if (!res.ok) { alert(res.error ?? 'သိမ်းဆည်း၍ မရပါ'); return; }
+    } else {
+      if (!pin) return alert('PIN ၈ လုံး တိတိ ဖြစ်ရမည်');
+      if (!/^\d{8}$/.test(pin)) return alert('PIN ၈ လုံး တိတိ ဖြစ်ရမည်');
+      const res = await syncMod.createStaffMember({ username, pin, role, permissions: perms });
+      if (!res.ok) { alert(res.error ?? 'ထည့်၍ မရပါ'); return; }
     }
-    const data: Omit<User, 'id'> = {
-      username: fd.get('username') as string,
-      pin: pinHash, role,
-      permissions: customPerms.length ? customPerms : ROLE_DEFAULTS[role] ?? ['pos'],
-      createdAt: editingUser?.createdAt ?? Date.now(),
-    };
-    if (editingUser?.id) await db.users.update(editingUser.id, data);
-    else await db.users.add(data);
     setIsUserModalOpen(false);
     setEditingUser(null);
   };
@@ -361,13 +382,13 @@ body{font-family:'Courier New',monospace;font-size:${fontSize};width:${w};margin
 .row{display:flex;justify-content:space-between}
 img.logo{max-width:70%;max-height:55px;object-fit:contain;display:block;margin:0 auto 4px}
 </style></head><body>
-${settings.shopLogo ? `<img class="logo" src="${settings.shopLogo}" />` : ''}
+${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
 <div class="c b">${settings.shopName}</div>
 ${settings.shopAddress ? `<div class="c">${settings.shopAddress}</div>` : ''}
 ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
 <div class="line"></div>
 <div class="row"><span>ရက်စွဲ:</span><span>${new Date().toLocaleString('my-MM')}</span></div>
-<div class="row"><span>ရောင်းသူ:</span><span>${session?.username || 'admin'}</span></div>
+<div class="row"><span>ရောင်းသူ:</span><span>${session?.username || 'unknown'}</span></div>
 <div class="line"></div>
 <div class="row"><span>Sample Product × 2</span><span>4,000</span></div>
 <div class="row"><span>Another Item × 1</span><span>1,500</span></div>
@@ -404,7 +425,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
         <div className="grid grid-cols-2 gap-4">
           <div>
             <Field label="ဆိုင်လိုဂို (Logo)">
-              <ImageUpload value={settings.shopLogo} onChange={v => handleChange({ shopLogo: v })} label="Logo Upload" />
+              <ImageUpload value={photoSrc(settings.shopLogoUrl, settings.shopLogo)} onChange={v => { handleChange({ shopLogo: v, shopLogoUrl: '', shopLogoPending: v !== '' }); void schedulePhotoUploadForSettings('shopLogo', v); }} fallback={settings.shopLogo} label="Logo Upload" />
             </Field>
           </div>
           <div className="space-y-4">
@@ -418,7 +439,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
                   {copied ? <CheckCheck size={14} className="text-emerald-500" /> : <Copy size={14} />}
                 </button>
               </div>
-              <p className="text-[8px] opacity-25 mt-1 font-bold">Sync တွင် ဆိုင်ကို ခွဲခြားသုံးသည်</p>
+              <p className="text-[8px] opacity-25 mt-1 font-bold">ဆိုင်ပြသရန်သာ — Cloud တွင် ဆိုင်ခွဲခြားမှုကို ဆိုင်အကောင့်ဖြင့် လုပ်သည်</p>
             </Field>
           </div>
           <div className="col-span-2">
@@ -488,7 +509,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           </div>
           <div className="col-span-2">
             <Field label="KPay QR Code">
-              <ImageUpload value={settings.kpayQrImage} onChange={v => handleChange({ kpayQrImage: v })} label="QR Upload" />
+              <ImageUpload value={photoSrc(settings.kpayQrImageUrl, settings.kpayQrImage)} onChange={v => { handleChange({ kpayQrImage: v, kpayQrImageUrl: '', kpayQrPending: v !== '' }); void schedulePhotoUploadForSettings('kpayQrImage', v); }} fallback={settings.kpayQrImage} label="QR Upload" />
               <p className="text-[9px] opacity-30 mt-2 font-bold">POS တွင် KPay ရွေးသောအခါ ဤ QR ပြသပါမည်</p>
             </Field>
           </div>
@@ -659,7 +680,7 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
       {isAdmin && (
         <Section icon={<Users size={18} />} title="ဝန်ထမ်းများ">
           <div className="flex justify-end">
-            <button onClick={() => { setEditingUser(null); setIsUserModalOpen(true); }}
+            <button onClick={() => openUserModal()}
               className="flex items-center gap-2 px-4 py-2 bg-[#2C2420] text-[#FDFCF8] rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors">
               <Plus size={13} /> ဝန်ထမ်းအသစ်
             </button>
@@ -677,16 +698,26 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
                       {user.username === session?.username && (
                         <span className="text-[7px] bg-[#2C2420] text-[#FDFCF8] px-1.5 py-0.5 rounded-full font-black uppercase tracking-widest">ကိုယ်</span>
                       )}
+                      {user.lockedUntil && user.lockedUntil > Date.now() && (
+                        <span className="text-[7px] bg-amber-500 text-white px-1.5 py-0.5 rounded-full font-black uppercase tracking-widest">သော့ခတ်ထား</span>
+                      )}
+                      {!user.active && (
+                        <span className="text-[7px] bg-red-500 text-white px-1.5 py-0.5 rounded-full font-black uppercase tracking-widest">အသုံးမပြုပါ</span>
+                      )}
                     </div>
                     <div className="text-[9px] opacity-40 uppercase font-black tracking-widest">{user.role}</div>
                   </div>
                 </div>
                 <div className="flex gap-1">
-                  <button onClick={() => { setEditingUser(user); setIsUserModalOpen(true); }}
+                  <button onClick={() => openUserModal(user)}
                     className="p-2 hover:bg-[#2C2420]/5 rounded-xl text-[#2C2420]"><Edit2 size={14} /></button>
+                  {user.lockedUntil && user.lockedUntil > Date.now() && (
+                    <button onClick={async () => { const m = await import('@/lib/sync'); await m.unlockStaffMember(user.id!); }}
+                      className="p-2 hover:bg-amber-50 text-amber-500 rounded-xl" title="သော့ဖွင့်မည်"><Lock size={14} /></button>
+                  )}
                   <button onClick={async () => {
                     if (user.username === session?.username) return alert('မိမိကိုယ်တိုင် မဖျက်နိုင်ပါ');
-                    if (confirm(`"${user.username}" ကို ဖျက်မည်လား?`)) await db.users.delete(user.id!);
+                    if (confirm(`"${user.username}" ကို ဖျက်မည်လား?`)) { const m = await import('@/lib/sync'); const r = await m.deleteStaffMember(user.id!); if (!r.ok) alert(r.error ?? 'ဖျက်၍ မရပါ'); }
                   }} className="p-2 hover:bg-red-50 text-red-400 rounded-xl"><Trash2 size={14} /></button>
                 </div>
               </div>
@@ -696,18 +727,18 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
       )}
 
       {/* 6. PIN Change */}
-      <Section icon={<Lock size={18} />} title="PIN ပြောင်းရန်">
+      <Section icon={<Lock size={18} />} title="PIN ပြောင်းရန် (၈ လုံး)">
         <form onSubmit={handleChangeSelfPin} className="space-y-4">
           <Field label="လက်ရှိ PIN">
-            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
+            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={8} required
               className={`${inp} font-mono tracking-widest`}
-              value={currentPin} onChange={e => setCurrentPin(e.target.value)} placeholder="••••" />
+              value={currentPin} onChange={e => setCurrentPin(e.target.value)} placeholder="••••••••" />
           </Field>
           <Field label="PIN အသစ်">
             <div className="relative">
-              <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
+              <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={8} required
                 className={`${inp} pr-12 font-mono tracking-widest`}
-                value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="••••" />
+                value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="••••••••" />
               <button type="button" onClick={() => setShowPin(v => !v)}
                 className="absolute right-4 top-1/2 -translate-y-1/2 opacity-40">
                 {showPin ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -715,9 +746,9 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
             </div>
           </Field>
           <Field label="PIN ထပ်ရိုက်">
-            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={4} required
+            <input type={showPin ? 'text' : 'password'} inputMode="numeric" maxLength={8} required
               className={`${inp} font-mono tracking-widest`}
-              value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••" />
+              value={confirmPin} onChange={e => setConfirmPin(e.target.value)} placeholder="••••••••" />
           </Field>
           {pinMsg && (
             <p className={`text-xs font-bold ${pinMsg.type === 'error' ? 'text-red-500' : 'text-emerald-600'}`}>{pinMsg.text}</p>
@@ -741,10 +772,18 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
             <button onClick={async () => {
               if (!isAdmin) return;
               if (confirm('သတိ! ဒေတာ အားလုံး ပြန်မရနိုင်အောင် ဖျက်မည်။ ဆက်လုပ်မည်လား?')) {
+                // Explicit list (section 3.9): business data only. The
+                // staff mirror, sessions, settings and the sync outbox are
+                // NEVER wiped here; shop sign-out / shop switch owns those.
                 await Promise.all([
                   db.products.clear(), db.sales.clear(), db.customers.clear(),
                   db.vouchers.clear(), db.syncLogs.clear(), db.expenses.clear(),
                   db.credits.clear(), db.creditPayments.clear(),
+                  db.priceLogs.clear(), db.suppliers.clear(), db.purchaseOrders.clear(),
+                  db.cashSessions.clear(), db.assets.clear(), db.assetRepairs.clear(),
+                  db.diningTables.clear(), db.quotations.clear(), db.feePlans.clear(),
+                  db.students.clear(), db.feeBills.clear(), db.feePayments.clear(),
+                  db.courses.clear(), db.courseBatches.clear(), db.enrollments.clear(),
                 ]);
                 window.location.reload();
               }
@@ -755,7 +794,41 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
         </div>
       )}
 
-      {/* 8. Version / Change Log */}
+      {/* 7b. Cloud Sync */}
+      <Section icon={<RefreshCw size={18} />} title="Cloud Sync">
+        <div className="space-y-3">
+          <div className="text-sm font-black text-[#2C2420]">
+            {shop ? ('ဆိုင်အကောင့်: ' + shop.email) : 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ'}
+          </div>
+          <p className="text-[9px] font-bold opacity-50 leading-relaxed">
+            {shopState === 'signed-in'
+              ? 'ချိတ်ဆက်ထားသည် — ဒေတာများ Cloud သို့ အလိုအလျောက် ပို့ဆောင်နေသည်။'
+              : shopState === 'cached-offline'
+                ? 'အင်တာနက်မရှိပါ — စက်တွင်းဒေတာဖြင့် သုံးနေသည်။ အင်တာနက်ရလျှင် အလိုအလျောက် ပို့ဆောင်မည်။'
+                : 'ဆိုင်အကောင့် ဝင်ထားခြင်း မရှိပါ — အက်ပ်ကို ဖွင့်လျှင် ဆိုင်အကောင့် ဝင်ရမည်။'}
+          </p>
+          {uploadState === 'later' && (
+            <button onClick={() => { void triggerUpload(); }}
+              className="w-full py-3 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors">
+              Upload လုပ်မည်
+            </button>
+          )}
+          {shop && (
+            <button onClick={() => { void startPhotoMigrationIfNeeded(shop.uid); }}
+              className="w-full py-3 border-2 border-dashed border-[#2C2420]/15 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420]/60 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors">
+              ဓာတ်ပုံများ Cloud သို့ ပို့မည်
+            </button>
+          )}
+          {shop && (
+            <button onClick={() => { void signOutShop(); }}
+              className="w-full py-3 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420]/70 hover:bg-red-50 hover:text-red-500 transition-colors">
+              ဆိုင်အကောင့်မှ ထွက်မည်
+            </button>
+          )}
+        </div>
+      </Section>
+
+      {/* 8. Version / Change Log (Cloud Sync section above) */}
       <Section icon={<RefreshCw size={18} />} title="ဗားရှင်း">
         <div className="text-sm font-black text-[#2C2420]">လက်ရှိဗားရှင်း: {versionInfo ? versionInfo.version : '—'}</div>
         {versionInfo && versionInfo.changesMy && versionInfo.changesMy.length > 0 ? (
@@ -809,9 +882,9 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
           <Field label="အသုံးပြုသူအမည်">
             <input name="username" defaultValue={editingUser?.username} required className={inp} />
           </Field>
-          <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (၄ လုံး တိတိ)'}>
-            <input name="pin" type="password" inputMode="numeric" maxLength={4}
-              required={!editingUser} placeholder="••••" className={`${inp} font-mono tracking-widest`} />
+          <Field label={editingUser ? 'PIN (ချန်ထားလျှင် မပြောင်းပါ)' : 'PIN (၈ လုံး တိတိ)'}>
+            <input name="pin" type="password" inputMode="numeric" maxLength={8}
+              required={!editingUser} placeholder="••••••••" className={`${inp} font-mono tracking-widest`} />
           </Field>
           <Field label="အခန်းကဏ္ဍ">
             <div className="grid grid-cols-3 gap-2">

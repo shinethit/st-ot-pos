@@ -1,6 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isShop(shopId) { return signedIn() && request.auth.uid == shopId; }
+
+    // Shop doc: only the owning UID. Create allowed only as self (uid == doc id).
+    match /shops/{shopId} {
+      allow read, write: if isShop(shopId);
+    }
+
+    // Everything under a shop: only that shop's UID. No per-staff distinction
+    // is possible server-side in this phase (one Firebase identity per shop);
+    // staff-level gates are enforced locally (see design §4.6 honesty note).
+    match /shops/{shopId}/{collection}/{docId} {
+      allow read, write: if isShop(shopId);
+    }
+    match /shops/{shopId}/{collection}/{docId}/{sub=**} {
+      allow read, write: if isShop(shopId);
+    }
+
+    // Deny-by-default tail (preserves the v2.1 placeholder's posture).
     match /{document=**} {
       allow read, write: if false;
     }

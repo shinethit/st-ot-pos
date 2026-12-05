@@ -45,7 +45,7 @@ export default function CashPage() {
     if (!openingCash) return;
     if (activeSession) return;
     await db.cashSessions.add({
-      openedBy: session?.username ?? 'admin',
+      openedBy: session?.username ?? 'unknown',
       openedAt: Date.now(),
       openingCash: parseFloat(openingCash) || 0,
     });
@@ -56,7 +56,7 @@ export default function CashPage() {
     if (!activeSession?.id || !sessionStats) return;
     await db.cashSessions.update(activeSession.id, {
       closedAt: Date.now(),
-      closedBy: session?.username ?? 'admin',
+      closedBy: session?.username ?? 'unknown',
       closingCash: parseFloat(closingCash) || 0,
       expectedCash: sessionStats.expectedCash,
       notes: notes.trim(),

@@ -27,7 +27,21 @@ function makeIconBlob(size: number, logoBase64?: string, shopName?: string): Pro
         drawInitials(ctx, size, shopName);
         canvas.toBlob((b) => resolve(b!), 'image/png');
       };
-      img.src = logoBase64.startsWith('data:') ? logoBase64 : `data:image/jpeg;base64,${logoBase64}`;
+      // Local bytes only: a Cloudinary URL must never be drawn into
+      // the canvas (it would taint it and the icon would silently fail).
+      // URL logos fall back to initials; the live effect below uses only
+      // the static local icon file and never calls this helper.
+      const src = logoBase64.startsWith('data:')
+        ? logoBase64
+        : (logoBase64.indexOf('http://') === 0 || logoBase64.indexOf('https://') === 0)
+          ? ''
+          : 'data:image/jpeg;base64,' + logoBase64;
+      if (src) {
+        img.src = src;
+      } else {
+        drawInitials(ctx, size, shopName);
+        canvas.toBlob((b) => resolve(b!), 'image/png');
+      }
     } else {
       drawInitials(ctx, size, shopName);
       canvas.toBlob((b) => resolve(b!), 'image/png');
