@@ -1,29 +1,11 @@
 {
-  "version": "2.1",
-  "buildNumber": 2,
+  "version": "2.2",
+  "buildNumber": 3,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ဟင်းပွဲတွေမှာ Recipe ထည့်နိုင်ပါပြီ — ရောင်းတဲ့အခါ ပါဝင်ပစ္စည်းတွေကို လက်ကျန်ကနေ အလိုအလျောက် လျှော့ပြီး၊ လက်ကျန်မလုံလောက်ရင် ရောင်းမပေးပါ။",
-    "Modifier (အရွယ် / အချို / Topping) ရွေးနိုင်ပါပြီ — လိုအပ်တဲ့ အဖွဲ့ကို မရွေးဘဲ ရောင်းမပေးပါ။",
-    "စားပွဲ ရွေးနိုင်ပါပြီ — ဆိုင်မှာစား / ယူသွားမည် / ပို့ဆောင်မည် ခွဲပြီး၊ ဟင်းပွဲတွေအတွက် မီးဖိုချောင် လက်မှတ်ထုတ်နိုင်ပါတယ်။",
-    "အလေးချိန် / အလျားပစ္စည်းတွေကို ဒသမ ၃ လုံးအထိ ရောင်းနိုင်ပြီး၊ ရောင်းယူနစ် (ဥပမာ ပြည်) ကို အခြေခံယူနစ်နဲ့ ပြောင်းလဲ တွက်ပါတယ်။",
-    "Service ပစ္စည်းတွေမှာ ဧရိယာ (sq ft) ဈေးနှုန်း ထည့်နိုင်ပါပြီ — အကျယ် × အလျား × နှုန်း နဲ့ တွက်ပြီး၊ sq ft နှုန်း အလိုအလျောက် ဖြည့်ပေးပါတယ်။",
-    "ဈေးနှုန်းစာရင်း (Quotation) ထုတ်နိုင်ပါပြီ — ၇ ရက် သက်တမ်းနဲ့၊ သက်တမ်းကုန်ရင် အသုံးပြုမရပါ၊ ရောင်းချမှုအဖြစ် ပြောင်းနိုင်ပါတယ်။",
-    "Return ပြန်ပေးမှုကို ပြင်ထားပါတယ် — ဟင်းပွဲဗားရှင်းအလိုက် ခွဲပြပြီး၊ ဒသမ အရေအတွက်နဲ့ ပြန်ပေးနိုင်ကာ၊ ဘောင်ချာဖျက်ရင် ပါဝင်ပစ္စည်းပါ ပြန်တိုးပေးပါတယ်။",
-    ".gitignore ထည့်ထားပါတယ် — မလိုအပ်တဲ့ ဖိုင်တွေ Git ထဲ မပါတော့ပါ။",
-    "ဒေတာကို ဒေတာဘေ့စ်အမည်အသစ်သို့ တစ်ကြိမ်သာ အလိုအလျောက် ပြောင်းရွှေ့ပေးပါတယ် — ရောင်းစာရင်း၊ ပစ္စည်းများ၊ ဝယ်သူမှတ်များ အားလုံး မပျက်စီးဘဲ ပါသွားပါတယ်။",
-    "Firestore rules အတွက် ယာယီ ပိတ်ထားသော ဖိုင် (firestore.rules) ထည့်ထားပါတယ် — တကယ့် စည်းမျဉ်းတွေကို နောက် Firebase အဆင့်မှာ ရေးပါမည်။"
+    "Dashboard ကို ပြန်ပြင်ထားပါတယ် — ရောင်းငွေ၊ ကြိမ်ရေ၊ Inventory တန်ဖိုးနဲ့ ဝယ်သူကို တစ်ကတ်တည်း တစ်တန်းတည်း ပြထားပြီး၊ သတိပေးချက်အားလုံးကို တစ်နေရာတည်း စုထားပါတယ်။"
   ],
   "changesEn": [
-    "Recipes can now be added to dishes: selling a dish deducts its ingredients from stock automatically, and the sale is blocked when an ingredient runs short.",
-    "Modifiers (size / sweetness / toppings) can now be chosen, and required groups must be picked before the dish can be added.",
-    "Tables can now be picked, with dine-in / takeaway / delivery order types, and a kitchen ticket can be printed for recipe dishes.",
-    "Weighed and measured items can now be sold with up to 3 decimals, and sell units (e.g. pyi) convert to base stock units.",
-    "Service items now support area (sq ft) pricing: width x length x rate, with the default rate filled in automatically.",
-    "Quotations can now be issued with a 7-day validity: expired quotations cannot be converted, and a valid one converts into a sale.",
-    "Returns were fixed: variants of one dish show as separate lines, decimal quantities can be returned, and deleting a voucher restores ingredients too.",
-    ".gitignore was added, so unneeded files no longer go into Git.",
-    "Existing data is migrated once automatically to the new database name — all sales, products and customer records carry over intact.",
-    "A locked-down placeholder firestore.rules file was added — the real per-shop rules will be written in the later Firebase phase."
+    "The dashboard was redesigned: revenue, sales count, inventory value and customers now share one stat strip, and all alerts are gathered into a single panel."
   ]
 }
