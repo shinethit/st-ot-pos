@@ -294,6 +294,31 @@ export default function InventoryPage() {
   const [fEntryFactor, setFEntryFactor] = useState(1);
 
   const allProducts = useLiveQuery(() => db.products.toArray());
+  // v3.1: suggestion lists for the Category/Unit dropdowns. Distinct
+  // TRIMMED values from this shop's own products only (live query,
+  // so a product added elsewhere appears at once); no separate
+  // table, no cross-shop list, no case-folding — "Kg" and "kg"
+  // stay separate entries. Empty values are skipped, so an empty
+  // catalog yields empty lists and the form stays a plain input.
+  // Derivation mirrors the fees-page datalist pattern
+  // (app/fees/page.tsx gradesUsed) and the stock-take category
+  // derivation (app/stock-takes/page.tsx categories).
+  const categoryOptions = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of allProducts || []) {
+      const v = p.category.trim();
+      if (v) seen.add(v);
+    }
+    return Array.from(seen).sort();
+  }, [allProducts]);
+  const unitOptions = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of allProducts || []) {
+      const v = p.unit.trim();
+      if (v) seen.add(v);
+    }
+    return Array.from(seen).sort();
+  }, [allProducts]);
   const stockLogs = useLiveQuery(() => db.stockLogs.orderBy('createdAt').reverse().limit(50).toArray());
   const stockTakes = useLiveQuery(() => db.stockTakes.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
@@ -906,15 +931,17 @@ export default function InventoryPage() {
                 </div>
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ယူနစ်</label>
-                  <input value={fUnit} onChange={e => setFUnit(e.target.value)} placeholder="ခု, ထုပ်..." required
+                  <input value={fUnit} onChange={e => setFUnit(e.target.value)} list="inv-unit-list" placeholder="ခု, ထုပ်..." required
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  <datalist id="inv-unit-list">{unitOptions.map(v => (<option key={v} value={v} />))}</datalist>
                 </div>
                 <div>
                   <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အမျိုးအစား</label>
-                  <input value={fCategory} onChange={e => setFCategory(e.target.value)} required
+                  <input value={fCategory} onChange={e => setFCategory(e.target.value)} list="inv-category-list" required
                     className="w-full rounded-xl p-3 focus:outline-none"
                     style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                  <datalist id="inv-category-list">{categoryOptions.map(v => (<option key={v} value={v} />))}</datalist>
                 </div>
                 {!fIsService && (
                 <div>

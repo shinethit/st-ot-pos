@@ -1,11 +1,15 @@
 {
-  "version": "3.0",
-  "buildNumber": 12,
+  "version": "3.1",
+  "buildNumber": 13,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ပြောင်းလဲမှု မရှိလျှင် Setting ၏ သိမ်းမည် ခလုတ်ကို မှိန်ထားမည် — ပြောင်းလဲမှု ရှိမှသာ နှိပ်၍ ရမည်။"
+    "Inventory တွင် အမျိုးအစားနှင့် ယူနစ်အတွက် ရှိပြီးသားတန်ဖိုးများမှ ရွေးနိုင်သော အကြံပြုစာရင်း ပါမည် — အသစ်တန်ဖိုးလည်း ရိုက်ထည့်နိုင်သည်။",
+    "ဘောက်ချာတွင် ပစ္စည်းမရှိလျှင်လည်း ကိုယ်တိုင်ထည့်သွင်းမှုဖြင့် အဝင်ထည့်နိုင်ပြီ — အမည်တူရှိလျှင် ရှိပြီးပစ္စည်းနှင့် ပေါင်းမည်၊ မရှိလျှင် ပစ္စည်းအသစ် ဖန်တီးမည်။",
+    "ကိုယ်တိုင်ထည့်သောလိုင်းတိုင်းတွင် အသစ်/ရှိပြီး အမှတ်အသား ပြမည်။ ရောင်းဈေးကို မြင်သာအောင် ဖြည့်ရမည်။"
   ],
   "changesEn": [
-    "The Settings Save button is dimmed when nothing has changed, and becomes tappable only after an edit."
+    "Inventory category and unit fields now suggest values already used in this shop — new values can still be typed freely.",
+    "Vouchers can now be entered manually even with an empty catalog — a matching name joins the existing product, otherwise a new product is created.",
+    "Every manual line shows a new/existing badge before saving, and the sale price is entered in a visible field."
   ]
 }

@@ -10,6 +10,31 @@ import { format } from 'date-fns';
 
 const getNow = () => Date.now();
 
+// v3.1: a manual voucher line as typed in the modal. Quantities and
+// prices stay STRINGS until save time, so an empty field stays empty
+// (never a silent 0); name/unit/category are stored trimmed.
+type ManualVoucherLine = {
+  key: string;
+  name: string;
+  quantity: string;
+  purchasePrice: string;
+  unit: string;
+  category: string;
+  salePrice: string;
+};
+
+// v3.1: MATCH RULE — exact TRIMMED-name match, CASE-SENSITIVE, no
+// folding and no whitespace collapsing beyond trim. "Kg" and "kg"
+// are different names, exactly as the Category/Unit lists treat
+// them. The SAME function backs the new/existing badges (display,
+// live catalog) and save-time resolution (fresh read), so a line
+// can never badge one way and resolve the other.
+function findProductByTrimmedName(name: string, products: Product[] | undefined): Product | undefined {
+  const key = name.trim();
+  if (!key) return undefined;
+  return (products || []).find(p => p.name.trim() === key);
+}
+
 // ── Photo Capture Component ──────────────────────────────────
 function PhotoCapture({
   value, onChange
@@ -142,6 +167,13 @@ export default function VouchersPage() {
   const [showSupplierList, setShowSupplierList] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
 
+  // v3.1: manual voucher lines (empty-catalog entry). Draft numbers
+  // stay strings so an empty field stays empty until save time.
+  const manualKeyRef = useRef(0);
+  const MANUAL_DRAFT_EMPTY: Omit<ManualVoucherLine, 'key'> = { name: '', quantity: '1', purchasePrice: '', unit: '', category: '', salePrice: '' };
+  const [manualDraft, setManualDraft] = useState<Omit<ManualVoucherLine, 'key'>>(MANUAL_DRAFT_EMPTY);
+  const [manualLines, setManualLines] = useState<ManualVoucherLine[]>([]);
+
   const vouchers = useLiveQuery(() => db.vouchers.orderBy('createdAt').reverse().toArray());
   const allProducts = useLiveQuery(() => db.products.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
@@ -165,6 +197,118 @@ export default function VouchersPage() {
     return products.filter(p => p.name.toLowerCase().includes(s) || p.barcode.includes(s));
   }, [allProducts, search]);
 
+  // v3.1: manual-line quantity in base units, mirroring the catalog
+  // row conversion (roundQty while Units is on, whole numbers while
+  // off). Non-numeric input is 0, so an empty field never becomes NaN.
+  const manualQty = (value: string): number => {
+    const n = parseFloat(value);
+    if (!Number.isFinite(n)) return 0;
+    return modules.units ? roundQty(n) : Math.trunc(n);
+  };
+
+  // v3.1: the badge for one name. SAME rule as save-time resolution
+  // (findProductByTrimmedName); null while the catalog has not
+  // loaded or the name is empty, so no badge is ever guessed.
+  const manualBadgeFor = (name: string) => {
+    if (!allProducts || name.trim() === '') return null;
+    const hit = findProductByTrimmedName(name, allProducts);
+    return (
+      <span className={'text-[9px] font-black px-2 py-0.5 rounded-full ' + (hit ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-700')}>
+        {hit ? 'ရှိပြီး' : 'အသစ်'}
+      </span>
+    );
+  };
+
+  const addManualLine = () => {
+    const name = manualDraft.name.trim();
+    if (!name) { alert('ပစ္စည်းအမည် ဖြည့်ပါ။'); return; }
+    if (manualLines.some(l => l.name.trim() === name)) { alert('တူညီသောအမည် ရှိနေသည်: ' + name); return; }
+    if (!(manualQty(manualDraft.quantity) > 0)) { alert('အရေအတွက် 0 ထက်ကြီးရမည်။'); return; }
+    const pp = parseFloat(manualDraft.purchasePrice);
+    if (manualDraft.purchasePrice.trim() === '' || !Number.isFinite(pp) || pp < 0) { alert('ဝယ်ဈေး ဖြည့်ပါ (0 သို့မဟုတ် ထက်ကြီးရမည်)။'); return; }
+    const existing = findProductByTrimmedName(name, allProducts);
+    if (!existing) {
+      const sale = parseFloat(manualDraft.salePrice);
+      if (manualDraft.salePrice.trim() === '' || !Number.isFinite(sale) || sale < 0) { alert('အသစ်ပစ္စည်းအတွက် ရောင်းဈေး ဖြည့်ပါ (0 သို့မဟုတ် ထက်ကြီးရမည်)။'); return; }
+    }
+    manualKeyRef.current += 1;
+    setManualLines(prev => [...prev, { key: 'manual-' + manualKeyRef.current, name, quantity: manualDraft.quantity.trim(), purchasePrice: manualDraft.purchasePrice.trim(), unit: manualDraft.unit.trim(), category: manualDraft.category.trim(), salePrice: manualDraft.salePrice.trim() }]);
+    setManualDraft(MANUAL_DRAFT_EMPTY);
+  };
+
+  const updateManualLine = (key: string, field: 'quantity' | 'purchasePrice' | 'unit' | 'category' | 'salePrice', value: string) => {
+    setManualLines(prev => prev.map(l => (l.key === key ? { ...l, [field]: value } : l)));
+  };
+
+  const removeManualLine = (key: string) => {
+    setManualLines(prev => prev.filter(l => l.key !== key));
+  };
+
+  // v3.1: resolve every manual line BEFORE the voucher write, with
+  // the SAME trimmed-name rule the badges use. Returns null (after
+  // an alert) when a line is invalid, before ANY write. Pass 1
+  // classifies + validates sale prices without writing; pass 2
+  // creates missing products one by one against a growing fresh
+  // snapshot, so two lines with the same new name create ONE
+  // product. A created product starts at stock 0 and gains its
+  // stock from the EXISTING voucher save loop (same stock-add
+  // path, same recordStockDelta); cost is the purchase price,
+  // price is the visible sale price, SKU follows the inventory
+  // auto-sequence (SKU-NNNN, max + 1). Existing products are
+  // joined untouched: no price/unit/category change.
+  const resolveManualLines = async (): Promise<VoucherItem[] | null> => {
+    for (const line of manualLines) {
+      if (line.name.trim() === '') { alert('ကိုယ်တိုင်ထည့်သွင်းမှုတွင် ပစ္စည်းအမည် ဖြည့်ပါ။'); return null; }
+      if (!(manualQty(line.quantity) > 0)) { alert('အရေအတွက် 0 ထက်ကြီးရမည်: ' + line.name.trim()); return null; }
+      const pp = parseFloat(line.purchasePrice);
+      if (line.purchasePrice.trim() === '' || !Number.isFinite(pp) || pp < 0) { alert('ဝယ်ဈေး ဖြည့်ပါ (0 သို့မဟုတ် ထက်ကြီးရမည်): ' + line.name.trim()); return null; }
+    }
+    const seenNames = new Set<string>();
+    for (const line of manualLines) {
+      const key = line.name.trim();
+      if (seenNames.has(key)) { alert('တူညီသောအမည် ရှိနေသည်: ' + key); return null; }
+      seenNames.add(key);
+    }
+    const snapshot: Product[] = await db.products.toArray();
+    for (const line of manualLines) {
+      if (!findProductByTrimmedName(line.name.trim(), snapshot)) {
+        const sale = parseFloat(line.salePrice);
+        if (line.salePrice.trim() === '' || !Number.isFinite(sale) || sale < 0) { alert('အသစ်ပစ္စည်းအတွက် ရောင်းဈေး ဖြည့်ပါ (0 သို့မဟုတ် ထက်ကြီးရမည်): ' + line.name.trim()); return null; }
+      }
+    }
+    let skuMax = 0;
+    for (const p of snapshot) {
+      const m = /^SKU-(\d+)$/.exec(p.sku ?? '');
+      if (m) skuMax = Math.max(skuMax, parseInt(m[1], 10));
+    }
+    const now = getNow();
+    const resolved: VoucherItem[] = [...voucherItems];
+    for (const line of manualLines) {
+      const name = line.name.trim();
+      const qty = manualQty(line.quantity);
+      const purchasePrice = parseFloat(line.purchasePrice) || 0;
+      const existing = findProductByTrimmedName(name, snapshot);
+      if (existing) {
+        resolved.push({ productId: existing.id!, name: existing.name, quantity: qty, purchasePrice, unit: existing.unit });
+        continue;
+      }
+      const salePrice = parseFloat(line.salePrice) || 0;
+      skuMax += 1;
+      const created: Omit<Product, 'id'> = {
+        name, barcode: '', price: salePrice, cost: purchasePrice, lastPurchasePrice: purchasePrice,
+        stock: 0, unit: line.unit.trim() || 'ခု', category: line.category.trim(),
+        sku: 'SKU-' + String(skuMax).padStart(4, '0'),
+        isService: false, allowDecimal: false, updatedAt: now,
+      };
+      const createdId = await db.products.add(created);
+      const createdRow = await db.products.get(createdId);
+      if (!createdRow) { alert('ပစ္စည်းအသစ် ဖန်တီး၍မရပါ — ထပ်ကြိုးစားပါ'); return null; }
+      snapshot.push(createdRow);
+      resolved.push({ productId: createdRow.id!, name, quantity: qty, purchasePrice, unit: created.unit });
+    }
+    return resolved;
+  };
+
   const addItemToVoucher = (product: Product) => {
     setVoucherItems(prev => {
       if (prev.find(i => i.productId === product.id)) return prev;
@@ -180,7 +324,10 @@ export default function VouchersPage() {
     setVoucherItems(prev => prev.filter(i => i.productId !== productId));
   };
 
-  const totalCost = voucherItems.reduce((s, i) => s + i.purchasePrice * i.quantity, 0);
+  // v3.1: the save-bar total covers catalog lines AND manual lines,
+  // with the same sum of purchasePrice x quantity math on both sides.
+  const manualTotalCost = manualLines.reduce((s, l) => s + (parseFloat(l.purchasePrice) || 0) * manualQty(l.quantity), 0);
+  const totalCost = voucherItems.reduce((s, i) => s + i.purchasePrice * i.quantity, 0) + manualTotalCost;
 
   const handleDeleteVoucher = async (voucher: NonNullable<typeof vouchers>[number]) => {
     if (!confirm(`ဘောင်ချာ "${voucher.voucherNo}" ကို ဖျက်မည်လား?\nStock ကို ပြန်နုတ်မည်ဖြစ်သည်။`)) return;
@@ -199,22 +346,27 @@ export default function VouchersPage() {
   const closeModal = () => {
     setIsModalOpen(false);
     setVoucherItems([]);
+    setManualLines([]);
+    setManualDraft(MANUAL_DRAFT_EMPTY);
     setSupplier(''); setSupplierPhone(''); setSupplierAddress(''); setSupplierNote('');
     setPhotoBase64(undefined);
   };
 
   const handleSubmit = async () => {
-    if (voucherItems.length === 0) return;
+    if (voucherItems.length === 0 && manualLines.length === 0) return;
+    const resolvedItems = await resolveManualLines();
+    if (resolvedItems === null) return;
+    const resolvedTotalCost = resolvedItems.reduce((s, i) => s + i.purchasePrice * i.quantity, 0);
     const now = getNow();
     const voucherId = await db.vouchers.add({
       voucherNo: voucherNo || `VR-${now.toString().slice(-6)}`,
-      items: voucherItems, totalCost,
+      items: resolvedItems, totalCost: resolvedTotalCost,
       supplier, supplierPhone, supplierAddress, supplierNote,
       photoBase64,
       photoPending: !!photoBase64,
       createdAt: now, synced: 0,
     } as Parameters<typeof db.vouchers.add>[0]);
-    for (const item of voucherItems) {
+    for (const item of resolvedItems) {
       const p = await db.products.get(item.productId);
       if (p) {
         await db.products.update(item.productId, {
@@ -347,6 +499,11 @@ export default function VouchersPage() {
                     style={{ background: 'var(--card2)', color: 'var(--ink)' }} />
                 </div>
                 <div className="flex-1 overflow-y-auto space-y-1">
+                  {(allProducts || []).length === 0 && (
+                    <div className="p-3 rounded-xl text-xs font-bold" style={{ background: 'var(--card2)', color: 'var(--ink2)' }}>
+                      ပစ္စည်း မရှိသေးပါ — ကိုယ်တိုင်ထည့်သွင်းမှုဖြင့် အသစ်ထည့်ပါ။
+                    </div>
+                  )}
                   {filteredProducts.map(product => (
                     <button key={product.id} onClick={() => addItemToVoucher(product)}
                       className="w-full text-left p-3 rounded-xl border transition-colors flex items-center justify-between group"
@@ -419,15 +576,124 @@ export default function VouchersPage() {
                 </div>
 
                 {/* Photo capture */}
-                <div>
+                <div className="order-5 sm:order-3">
                   <label className="text-[9px] uppercase font-black tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>
                     ဘောက်ချာဓါတ်ပုံ (ရွေးချယ်နိုင်)
                   </label>
                   <PhotoCapture value={photoBase64} onChange={setPhotoBase64} />
                 </div>
 
+                {/* v3.1: manual entry — the only entry path when the catalog is empty. */}
+                <div className="order-3 sm:order-4 rounded-2xl border p-4 space-y-3" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+                  <div>
+                    <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>ကိုယ်တိုင်ထည့်သွင်းမှု</div>
+                    <div className="text-[10px] font-bold" style={{ color: 'var(--ink-light)' }}>
+                      ပစ္စည်း မရှိလျှင် ဤနေရာတွင် ထည့်ပါ။ အမည်တူပစ္စည်း ရှိလျှင် ရှိပြီးပစ္စည်းနှင့် ပေါင်းမည်။ အသစ်ပစ္စည်းအတွက်သာ ရောင်းဈေး သုံးမည်။
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="col-span-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[9px] uppercase font-black tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>ပစ္စည်းအမည်</label>
+                        {manualBadgeFor(manualDraft.name)}
+                      </div>
+                      <input value={manualDraft.name} onChange={e => setManualDraft(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder="ပစ္စည်းအမည်..."
+                        className="w-full rounded-xl p-3 text-sm focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <div>
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>အရေအတွက်</label>
+                      <input type="number" step={modules.units ? '0.001' : '1'} value={manualDraft.quantity} onChange={e => setManualDraft(prev => ({ ...prev, quantity: e.target.value }))}
+                        className="w-full rounded-xl p-3 font-mono text-sm focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <div>
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ဝယ်ဈေး</label>
+                      <input type="number" value={manualDraft.purchasePrice} onChange={e => setManualDraft(prev => ({ ...prev, purchasePrice: e.target.value }))}
+                        placeholder="0"
+                        className="w-full rounded-xl p-3 font-mono text-sm focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <div>
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ယူနစ်</label>
+                      <input value={manualDraft.unit} onChange={e => setManualDraft(prev => ({ ...prev, unit: e.target.value }))}
+                        placeholder="ခု"
+                        className="w-full rounded-xl p-3 text-sm focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <div>
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>အမျိုးအစား</label>
+                      <input value={manualDraft.category} onChange={e => setManualDraft(prev => ({ ...prev, category: e.target.value }))}
+                        className="w-full rounded-xl p-3 text-sm focus:outline-none"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ရောင်းဈေး (အသစ်အတွက်သာ)</label>
+                      <input type="number" value={manualDraft.salePrice} disabled={!!findProductByTrimmedName(manualDraft.name, allProducts)} onChange={e => setManualDraft(prev => ({ ...prev, salePrice: e.target.value }))}
+                        placeholder="ရောင်းဈေး ဖြည့်ပါ"
+                        className="w-full rounded-xl p-3 font-mono text-sm focus:outline-none disabled:opacity-40"
+                        style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                    </div>
+                    <button type="button" onClick={addManualLine} disabled={manualDraft.name.trim() === ''}
+                      className="col-span-2 py-3 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-30"
+                      style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                      လိုင်းထည့်မည်
+                    </button>
+                  </div>
+                  {manualLines.map(line => {
+                    const lineExisting = !!findProductByTrimmedName(line.name, allProducts);
+                    return (
+                      <div key={line.key} className="rounded-xl border p-3 space-y-2" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-sm truncate" style={{ color: 'var(--ink)' }}>{line.name}</span>
+                            {manualBadgeFor(line.name)}
+                          </div>
+                          <button type="button" onClick={() => removeManualLine(line.key)}
+                            className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 shrink-0">
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>အရေအတွက်</label>
+                            <input type="number" step={modules.units ? '0.001' : '1'} value={line.quantity} onChange={e => updateManualLine(line.key, 'quantity', e.target.value)}
+                              className="w-full rounded-lg p-2 font-mono text-sm focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                          </div>
+                          <div>
+                            <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ဝယ်ဈေး</label>
+                            <input type="number" value={line.purchasePrice} onChange={e => updateManualLine(line.key, 'purchasePrice', e.target.value)}
+                              className="w-full rounded-lg p-2 font-mono text-sm focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                          </div>
+                          <div>
+                            <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ရောင်းဈေး</label>
+                            <input type="number" value={line.salePrice} disabled={lineExisting} onChange={e => updateManualLine(line.key, 'salePrice', e.target.value)}
+                              className="w-full rounded-lg p-2 font-mono text-sm focus:outline-none disabled:opacity-40"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                          </div>
+                          <div>
+                            <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>ယူနစ်</label>
+                            <input value={line.unit} onChange={e => updateManualLine(line.key, 'unit', e.target.value)}
+                              className="w-full rounded-lg p-2 text-sm focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                          </div>
+                          <div>
+                            <label className="text-[9px] uppercase font-black tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.7 }}>အမျိုးအစား</label>
+                            <input value={line.category} onChange={e => updateManualLine(line.key, 'category', e.target.value)}
+                              className="w-full rounded-lg p-2 text-sm focus:outline-none"
+                              style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
                 {/* Items table */}
-                <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+                <div className="order-4 sm:order-5 rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
                   <div className="grid grid-cols-[1fr_80px_70px_110px_90px_40px] gap-3 px-4 py-3 border-b"
                     style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
                     <div className="col-header">ပစ္စည်း</div>
@@ -494,7 +760,7 @@ export default function VouchersPage() {
                 </div>
 
                 {/* Save bar */}
-                <div className="flex items-center justify-between px-6 py-5 rounded-2xl shrink-0"
+                <div className="order-6 flex items-center justify-between px-6 py-5 rounded-2xl shrink-0"
                   style={{ background: 'var(--ink)' }}>
                   <div>
                     <div className="text-[9px] uppercase font-black tracking-widest mb-1" style={{ color: 'rgba(197,162,74,0.5)' }}>
@@ -504,7 +770,7 @@ export default function VouchersPage() {
                       {totalCost.toLocaleString()} Ks
                     </div>
                   </div>
-                  <button onClick={handleSubmit} disabled={voucherItems.length === 0}
+                  <button onClick={handleSubmit} disabled={voucherItems.length === 0 && manualLines.length === 0}
                     className="flex items-center gap-2 px-8 py-4 rounded-xl font-black uppercase tracking-widest text-sm transition-all active:scale-95 disabled:opacity-30"
                     style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
                     <CheckCircle2 size={18} /> ဘောက်ချာသိမ်းမည်
