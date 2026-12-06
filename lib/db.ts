@@ -545,8 +545,58 @@ export interface StockLog {
   costAtWriteOff: number;
   value: number;
   unit?: string;  // v2.7 repair: base-unit name snapshot for history level formatting
+  // Take reference (v2.8): the uid of the stock take that wrote
+  // this row, if any. Optional so v2.7 rows stay valid; the
+  // history list looks the take number up by uid at render.
+  // Local-only with the rest of the stockLogs table (cloud-phase
+  // handoff owns its sync); it travels in no sync payload yet.
+  takeUid?: string;
   createdBy: string;
   createdAt: number;
+}
+
+// Stock takes (v2.8): header + lines. A take freezes the system
+// quantity and cost at start; countedQty null means uncounted and
+// a typed 0 IS a count. varianceQty is computed on read, never
+// stored. Draft -> completed is terminal; drafts are never
+// deleted; a wrong completed take is corrected by a NEW take.
+export interface StockTake {
+  id?: number;
+  uid?: string;                 // sync doc id — Dexie creating hook assigns
+  takeNo: string;               // 'ST-yyyyMMddHHmmss' (display only)
+  title?: string;               // free text; defaults to takeNo
+  scope: 'all' | 'category';    // which products were snapshotted
+  categoryName?: string;        // set iff scope === 'category'
+  status: 'draft' | 'completed';// 'completed' is terminal
+  startedBy: string;            // session?.username at creation
+  startedAt: number;
+  completedBy?: string;         // session?.username at apply
+  completedAt?: number;
+  lineCount: number;            // lines created at snapshot
+  countedCount: number;         // lines with countedQty != null (maintained by the count screen)
+  totalVarianceValue: number;   // sum |varianceQty| x costAtTake over variance lines, frozen at apply
+  note?: string;
+  createdAt: number;
+  updatedAt: number;            // client-stamped ms on every write (sync LWW key)
+}
+
+export interface StockTakeLine {
+  id?: number;
+  uid?: string;
+  takeId: number;               // local FK — Dexie-side join key (numeric, like feePayments.billId)
+  takeUid?: string;             // sync FK — filled from the header uid at serialize time
+  productId: string;            // local product key as stored today (numeric id as string; never resolved)
+  productUid?: string;          // sync FK — uid of the product row (serialize branch)
+  productName: string;          // SNAPSHOT — names change; the line must not
+  systemQty: number;            // SNAPSHOT — product.stock at take start, base units, frozen
+  countedQty: number | null;    // null = not yet counted; a typed 0 IS a count
+  costAtTake: number;           // SNAPSHOT — product.cost at take start (frozen)
+  unit?: string;                // SNAPSHOT — product.unit at take start (display only)
+  countedBy?: string;           // session?.username that last edited countedQty
+  countedAt?: number;
+  note?: string;                // per-line note
+  createdAt: number;
+  updatedAt: number;
 }
 
 // Shop-type module toggles. Core features (sales, quotations,
@@ -561,6 +611,7 @@ export interface ShopModules {
   fees: boolean;     // NEW in 2.4 — default OFF
   courses: boolean;  // NEW in 2.4 — default OFF
   loyalty: boolean;  // NEW in 2.7 — Loyalty + Tiers, default OFF
+  stocktake: boolean;  // NEW in 2.8 — Stock-Take, default OFF
 }
 
 export interface AppSettings {
@@ -651,6 +702,8 @@ export class PosDatabase extends Dexie {
   syncQueue!: Table<SyncQueueEntry>;
   cashMovements!: Table<CashMovement>;
   stockLogs!: Table<StockLog>;
+  stockTakes!: Table<StockTake>;
+  stockTakeLines!: Table<StockTakeLine>;
 
   constructor() {
     // Renamed in v2.1; pre-2.1 data is copied once at boot (see
@@ -879,6 +932,45 @@ export class PosDatabase extends Dexie {
       cashMovements: '++id, sessionId, type, createdAt',
       stockLogs: '++id, productId, createdAt',
     });
+
+    // Version 13 — v2.8 stock-take: two new tables
+    // (stockTakes, stockTakeLines). All 29 version-12 store
+    // strings are redeclared byte-identical. No upgrade()
+    // function: the new tables start empty and no existing row
+    // is transformed.
+    this.version(13).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role, staffId',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
+      feePlans: '++id, grade, active',
+      students: '++id, studentId, grade, guardianPhone, name',
+      feeBills: '++id, studentId, status, dueDate, createdAt',
+      feePayments: '++id, billId, enrollmentId, createdAt',
+      courses: '++id, name, active',
+      courseBatches: '++id, courseId, startDate, active',
+      enrollments: '++id, batchId, studentId, customerId, status, createdAt',
+      syncQueue: '++id, table, uid, createdAt',
+      cashMovements: '++id, sessionId, type, createdAt',
+      stockLogs: '++id, productId, createdAt',
+      stockTakes: '++id, takeNo, status, startedAt, createdAt',
+      stockTakeLines: '++id, takeId, productId, createdAt',
+    });
   }
 }
 
@@ -893,7 +985,7 @@ export const db: PosDatabase = new PosDatabase(); // v2.5: sync outbox hooks fol
 // it gone) and the entry is harmless. Download-path writes set
 // syncHookState.suppressed so remote rows never re-queue.
 export const syncHookState = { suppressed: false };
-export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments'];
+export const SYNC_HOOK_TABLES: string[] = ['products', 'sales', 'customers', 'vouchers', 'expenses', 'credits', 'creditPayments', 'settings', 'priceLogs', 'suppliers', 'purchaseOrders', 'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations', 'feePlans', 'students', 'feeBills', 'feePayments', 'courses', 'courseBatches', 'enrollments', 'stockTakes', 'stockTakeLines'];
 export function newSyncUid(): string {
   try {
     const c = (globalThis as any).crypto;
@@ -1034,7 +1126,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // New shops start Core-only; existing shops are auto-detected once
   // in the AppLayout gate (lib/modules.ts). Must match the inline
   // all-false literal there; db.ts must NOT import lib/modules.ts.
-  modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false, loyalty: false },
+  modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false, loyalty: false, stocktake: false },
 };
 
 export async function saveSettings(updates: Partial<AppSettings>): Promise<void> {

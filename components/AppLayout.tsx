@@ -66,6 +66,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     '/vouchers':  'edit_inventory',
     '/assets':    'edit_inventory',
     '/suppliers': 'edit_inventory',
+    '/stock-takes': 'edit_inventory',
     '/analysis':  'view_reports',
     '/credits':   'manage_credits',
     '/expenses':  'manage_expenses',

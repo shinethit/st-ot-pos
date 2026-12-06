@@ -25,6 +25,7 @@ export const DEFAULT_MODULES: ShopModules = {
   fees: false,
   courses: false,
   loyalty: false,
+  stocktake: false,
 };
 
 // Minimal shape shared by sale and credit items for detection.
@@ -102,16 +103,35 @@ export async function detectLoyalty(): Promise<boolean> {
   return rate !== undefined && rate !== 1000;
 }
 
+// Stock-take probes (v2.8, fees/courses class — no probe can
+// fire at first boot post-v2.7): P1 any stockLogs row with the
+// stock-take reason (the reason code is new in this version); P2
+// any stockTakes row (the table is new in this version); P3 the
+// raw settings row already carries stocktake set. The probes are
+// evaluated and recorded so the gate stays honest if the tables
+// ever pre-exist; the RESULT is false by construction on a fresh
+// upgrade. Explicitly REJECTED: probing product counts / stock>0
+// (would auto-ON nearly every shop, including service shops).
+export async function detectStocktake(): Promise<boolean> {
+  const log = await db.stockLogs.filter(l => l.reason === 'စတော့ကောက်').first();
+  if (log) return true;
+  if ((await db.stockTakes.count()) > 0) return true;
+  const raw = await db.settings.toCollection().first();
+  const flag = (raw as unknown as { modules?: { stocktake?: unknown } } | undefined)?.modules?.stocktake;
+  return flag === true;
+}
+
 export async function detectModules(): Promise<ShopModules> {
-  const [service, units, recipe, tables, expiry, loyalty] = await Promise.all([
+  const [service, units, recipe, tables, expiry, loyalty, stocktake] = await Promise.all([
     detectService(),
     detectUnits(),
     detectRecipe(),
     detectTables(),
     detectExpiry(),
     detectLoyalty(),
+    detectStocktake(),
   ]);
-  return { service, units, recipe, tables, expiry, fees: false, courses: false, loyalty };
+  return { service, units, recipe, tables, expiry, fees: false, courses: false, loyalty, stocktake };
 }
 
 // Module-level promise guard: StrictMode double-invokes the boot
@@ -123,7 +143,7 @@ export function ensureModulesInitialized(): Promise<boolean> {
   initPromise = (async () => {
     try {
       const raw = await db.settings.toCollection().first();
-      if (raw && raw.modules && raw.modules.service !== undefined && raw.modules.units !== undefined && raw.modules.recipe !== undefined && raw.modules.tables !== undefined && raw.modules.expiry !== undefined && raw.modules.fees !== undefined && raw.modules.courses !== undefined && raw.modules.loyalty !== undefined) return true;
+      if (raw && raw.modules && raw.modules.service !== undefined && raw.modules.units !== undefined && raw.modules.recipe !== undefined && raw.modules.tables !== undefined && raw.modules.expiry !== undefined && raw.modules.fees !== undefined && raw.modules.courses !== undefined && raw.modules.loyalty !== undefined && raw.modules.stocktake !== undefined) return true;
       if (raw && raw.modules) {
         // v2.3/v2.4/v2.5 row: keep every existing toggle exactly as
         // the owner set it; add only missing keys. fees/courses keep
@@ -137,6 +157,7 @@ export function ensureModulesInitialized(): Promise<boolean> {
           fees: raw.modules.fees ?? false,
           courses: raw.modules.courses ?? false,
           loyalty: raw.modules.loyalty ?? (await detectLoyalty()),
+          stocktake: raw.modules.stocktake ?? (await detectStocktake()),
         };
         await saveSettings({ modules });
         return true;

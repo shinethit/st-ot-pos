@@ -9,8 +9,6 @@ type VersionInfo = {
   changesEn?: string[];
 };
 
-const DISMISS_PREFIX = 'stpos_update_dismissed:';
-
 export default function UpdateChecker() {
   const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
   const [latest, setLatest] = useState<VersionInfo | null>(null);
@@ -19,6 +17,8 @@ export default function UpdateChecker() {
   const [updateProgress, setUpdateProgress] = useState('');
   const [isOffline, setIsOffline] = useState(false);
   const checkingRef = useRef(false);
+  const [countdown, setCountdown] = useState(10);
+  const countdownStartedRef = useRef(false);
 
   const fetchVersion = useCallback(async (): Promise<VersionInfo | null> => {
     const controller = new AbortController();
@@ -55,13 +55,7 @@ export default function UpdateChecker() {
       }
       if (info.version !== loadedVersion) {
         setLatest(info);
-        let dismissed: string | null = null;
-        try {
-          dismissed = window.sessionStorage.getItem(DISMISS_PREFIX + info.version);
-        } catch {
-          dismissed = null;
-        }
-        if (dismissed !== '1') setShowUpdate(true);
+        setShowUpdate(true);
       }
     } finally {
       checkingRef.current = false;
@@ -135,8 +129,8 @@ export default function UpdateChecker() {
         const worker = reg.installing;
         if (worker) {
           worker.addEventListener('statechange', () => {
-            // Do not auto-reload or auto-skip: the version.json
-            // check above drives the update prompt.
+            // No auto-reload here: the version.json check above
+            // drives the FORCED update (countdown, then apply).
           });
         }
       });
@@ -150,14 +144,27 @@ export default function UpdateChecker() {
     return () => window.removeEventListener('st-pos:apply-update', onApplyUpdate);
   }, [applyUpdate]);
 
-  const dismissUpdate = () => {
-    setShowUpdate(false);
-    if (latest) {
-      try {
-        window.sessionStorage.setItem(DISMISS_PREFIX + latest.version, '1');
-      } catch {}
+  // Forced update: once the modal shows, a 10-second countdown
+  // runs and applyUpdate() fires automatically. The countdown
+  // arms exactly once (countdownStartedRef), so a repeat
+  // version.json check mid-countdown never restarts it. The
+  // existing updating flag guards double-apply.
+  useEffect(() => {
+    if (showUpdate && !countdownStartedRef.current) {
+      countdownStartedRef.current = true;
+      setCountdown(10);
     }
-  };
+  }, [showUpdate]);
+
+  useEffect(() => {
+    if (!showUpdate || !countdownStartedRef.current || updating) return undefined;
+    if (countdown <= 0) {
+      void applyUpdate();
+      return undefined;
+    }
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [showUpdate, countdown, updating, applyUpdate]);
 
   const changes = latest && latest.changesMy && latest.changesMy.length > 0
     ? latest.changesMy
@@ -183,14 +190,13 @@ export default function UpdateChecker() {
             {updating && updateProgress && (
               <p className="text-xs font-bold text-[#8B6B4F] mb-3">{updateProgress}</p>
             )}
+            {!updating && (
+              <p className="text-xs font-bold text-[#8B6B4F] mb-3">{String(countdown).replace(/\d/g, (d) => '၀၁၂၃၄၅၆၇၈၉'[Number(d)])} စက္ကန့်အတွင်း အလိုအလျောက် Update လုပ်ပါမည်…</p>
+            )}
             <div className="flex gap-3">
               <button onClick={() => { void applyUpdate(); }} disabled={updating}
                 className="flex-1 py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
                 {updating ? 'အသစ်ယူနေပါသည်…' : 'Update လုပ်မည်'}
-              </button>
-              <button onClick={dismissUpdate} disabled={updating}
-                className="flex-1 py-3.5 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs text-[#2C2420] hover:bg-[#2C2420]/5 transition-colors disabled:opacity-40">
-                နောက်မှ
               </button>
             </div>
           </div>

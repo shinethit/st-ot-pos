@@ -31,7 +31,7 @@
 // printers. It has NOT been sent to hardware; no printer model is
 // claimed as supported until the user confirms on their own printer.
 
-import { db, getSettings, type AppSettings, type Sale, type SaleItem, type Quotation, type FeeBill, type FeePayment, type Enrollment, type Credit } from '@/lib/db';
+import { db, getSettings, type AppSettings, type Sale, type SaleItem, type Quotation, type FeeBill, type FeePayment, type Enrollment, type Credit, type StockTake, type StockTakeLine } from '@/lib/db';
 import { formatQty } from '@/lib/stock';
 import { format } from 'date-fns';
 
@@ -39,7 +39,7 @@ export function escapeHtml(s: string): string {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export type PrintDocKind = 'receipt' | 'kitchen' | 'quotation' | 'fee' | 'enrollment' | 'sample' | 'eod' | 'cash' | 'refund';
+export type PrintDocKind = 'receipt' | 'kitchen' | 'quotation' | 'fee' | 'enrollment' | 'sample' | 'eod' | 'cash' | 'refund' | 'stocktake';
 
 export interface PrintRow {
   label: string;
@@ -131,7 +131,7 @@ function dividerHtml(): string {
 // Block order mirrors the pre-v2.6 templates: header, meta, items,
 // totals, sections, post-totals, centre lines, footer.
 export function buildPrintHtml(doc: PrintDoc): string {
-  const isReport = doc.kind === 'eod' || doc.kind === 'cash';
+  const isReport = doc.kind === 'eod' || doc.kind === 'cash' || doc.kind === 'stocktake';
   const css = isReport
     ? reportCss(doc.reportPaperSize || 'a4')
     : doc.kind === 'kitchen'
@@ -724,7 +724,7 @@ type RasterLine =
 
 function rasterLines(doc: PrintDoc): RasterLine[] {
   const lines: RasterLine[] = [];
-  const isReport = doc.kind === 'eod' || doc.kind === 'cash';
+  const isReport = doc.kind === 'eod' || doc.kind === 'cash' || doc.kind === 'stocktake';
   // Same divider rule as buildPrintHtml: the first section's own
   // divider separates the header/meta blocks (see above).
   const firstSectionFollows = isReport && doc.sections.length > 0 && doc.itemLines.length === 0 && doc.totalLines.length === 0;
@@ -1446,6 +1446,97 @@ export function buildRefundDoc(args: RefundArgs, settings: AppSettings): PrintDo
 export async function printRefundDocument(args: RefundArgs): Promise<boolean> {
   const settings = await getSettings();
   return printDocumentOrAlert(buildRefundDoc(args, settings));
+}
+
+// Stock-take documents (v2.8): PrintDoc callers through the
+// shared pipeline, never bespoke window.open functions. Both are
+// REPORTS (reportPaperSize, A4 default) — the receipt paperSize
+// does not apply. Values are built from STORED lines, so
+// reprinting a completed take renders history exactly as stored
+// regardless of the module toggle. Printing never fails an
+// apply: callers print only after the apply commits.
+export function buildCountSheetDoc(take: StockTake, lines: StockTakeLine[], settings: AppSettings, showSystemQty: boolean): PrintDoc {
+  const doc = baseDoc(settings, 'stocktake', 'စတော့ကောက် စာရွက် ' + take.takeNo);
+  doc.reportPaperSize = settings.reportPaperSize;
+  doc.heading = 'စတော့ကောက် — ရေတွက်စာရွက်';
+  doc.dateLabel = format(new Date(take.startedAt), 'dd/MM/yyyy HH:mm');
+  doc.metaLines = [
+    { label: 'နံပါတ်:', value: take.takeNo },
+    { label: 'စတင်သူ:', value: take.startedBy },
+    { label: 'နယ်ပယ်:', value: take.scope === 'all' ? 'အားလုံး' : (take.categoryName || '') },
+  ];
+  doc.sections = [
+    {
+      rows: lines.map(function (l) {
+        return {
+          label: l.productName + (l.unit ? ' (' + l.unit + ')' : '') + (showSystemQty ? ' — စနစ် ' + formatQty(l.systemQty) : ''),
+          value: '__________',
+        };
+      }),
+    },
+  ];
+  doc.centerLines = [
+    { text: 'ရေတွက်သူ လက်မှတ်: _______________', breakBefore: true },
+  ];
+  doc.footer = '';
+  return doc;
+}
+
+export function buildVarianceDoc(take: StockTake, lines: StockTakeLine[], settings: AppSettings, showValues: boolean): PrintDoc {
+  const doc = baseDoc(settings, 'stocktake', 'ကွာခြားမှု အစီရင်ခံစာ ' + take.takeNo);
+  doc.reportPaperSize = settings.reportPaperSize;
+  doc.heading = 'စတော့ကောက် — ကွာခြားမှု အစီရင်ခံစာ';
+  doc.dateLabel = format(new Date(take.completedAt ?? take.startedAt), 'dd/MM/yyyy HH:mm');
+  doc.metaLines = [
+    { label: 'နံပါတ်:', value: take.takeNo },
+    { label: 'စတင်သူ:', value: take.startedBy },
+    { label: 'အတည်ပြုသူ:', value: take.completedBy || '' },
+  ];
+  let varianceCount = 0;
+  let zeroCount = 0;
+  let uncountedCount = 0;
+  for (const l of lines) {
+    if (l.countedQty === null) uncountedCount += 1;
+    else if (Math.abs((l.countedQty ?? l.systemQty) - l.systemQty) > 0) varianceCount += 1;
+    else zeroCount += 1;
+  }
+  doc.sections = [
+    {
+      rows: lines.filter(function (l) {
+        return l.countedQty !== null && Math.abs((l.countedQty ?? l.systemQty) - l.systemQty) > 0;
+      }).map(function (l) {
+        const counted = l.countedQty as number;
+        const variance = counted - l.systemQty;
+        const signed = (variance > 0 ? '+' : '') + formatQty(variance);
+        return {
+          label: l.productName + ' — ' + formatQty(l.systemQty) + ' → ' + formatQty(counted),
+          value: showValues ? signed + ' · ' + (Math.abs(variance) * l.costAtTake).toLocaleString() + ' MMK' : signed,
+        };
+      }),
+    },
+  ];
+  doc.totalLines = [
+    { label: 'ကွာခြားမှု လိုင်းပေါင်း', value: String(varianceCount) },
+  ];
+  if (showValues) {
+    doc.totalLines.push({ label: 'ကွာခြားမှု စုစုပေါင်း တန်ဖိုး', value: take.totalVarianceValue.toLocaleString() + ' MMK', bold: true });
+  }
+  doc.centerLines = [
+    { text: 'ကွာခြားမှုမရှိ ' + zeroCount + ' လိုင်း', breakBefore: true },
+    { text: 'မရေရသေး ' + uncountedCount + ' လိုင်း — ကွာခြားမှု ၀ အဖြစ် မှတ်' },
+  ];
+  doc.footer = '';
+  return doc;
+}
+
+export async function printCountSheetDocument(take: StockTake, lines: StockTakeLine[], showSystemQty: boolean): Promise<boolean> {
+  const settings = await getSettings();
+  return printDocumentOrAlert(buildCountSheetDoc(take, lines, settings, showSystemQty));
+}
+
+export async function printVarianceDocument(take: StockTake, lines: StockTakeLine[], showValues: boolean): Promise<boolean> {
+  const settings = await getSettings();
+  return printDocumentOrAlert(buildVarianceDoc(take, lines, settings, showValues));
 }
 
 // Test print through the CURRENT connection, forced to one copy,

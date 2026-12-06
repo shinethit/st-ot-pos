@@ -295,6 +295,7 @@ export default function InventoryPage() {
 
   const allProducts = useLiveQuery(() => db.products.toArray());
   const stockLogs = useLiveQuery(() => db.stockLogs.orderBy('createdAt').reverse().limit(50).toArray());
+  const stockTakes = useLiveQuery(() => db.stockTakes.toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
   const globalMarkup = settings?.globalMarkupPct ?? 30;
 
@@ -621,6 +622,7 @@ export default function InventoryPage() {
           }).slice(0, 20).map(l => {
             const product = (allProducts || []).find(p => p.id === l.productId);
             const logUnit = l.unit ?? product?.unit ?? '';
+            const takeNo = l.takeUid ? (stockTakes || []).find(t => t.uid === l.takeUid)?.takeNo : undefined;
             const absChange = Math.abs(l.delta);
             const changeText = modules.units && product?.unitLevels && product.unitLevels.length > 1
               ? formatLevels(absChange, product.unitLevels, logUnit, false)
@@ -630,7 +632,7 @@ export default function InventoryPage() {
                 <div className="min-w-0">
                   <div className="text-sm font-bold truncate" style={{ color: 'var(--ink)' }}>{l.productName}</div>
                   <div className="text-[10px] font-mono truncate" style={{ color: 'var(--ink-light)' }}>
-                    {format(new Date(l.createdAt), 'dd/MM HH:mm')} · {l.createdBy} · {l.reason}{l.note ? ' · ' + l.note : ''}
+                    {format(new Date(l.createdAt), 'dd/MM HH:mm')} · {l.createdBy} · {l.reason}{l.note ? ' · ' + l.note : ''}{takeNo ? ' · ' + takeNo : ''}
                   </div>
                 </div>
                 <div className="text-right shrink-0">

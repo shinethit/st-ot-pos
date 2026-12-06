@@ -18,7 +18,7 @@ export const SYNC_TABLES: string[] = [
   'creditPayments', 'priceLogs', 'suppliers', 'purchaseOrders',
   'cashSessions', 'assets', 'assetRepairs', 'diningTables', 'quotations',
   'feePlans', 'students', 'feeBills', 'feePayments', 'courses',
-  'courseBatches', 'enrollments',
+  'courseBatches', 'enrollments', 'stockTakes', 'stockTakeLines',
 ];
 export const STAFF_COLLECTION = 'staff';
 
@@ -50,7 +50,7 @@ type UidMaps = Record<string, Map<string, string>>;
 
 async function buildUidMaps(): Promise<UidMaps> {
   const maps: UidMaps = {};
-  const tables = ['products', 'customers', 'suppliers', 'feeBills', 'enrollments', 'courseBatches', 'courses', 'students', 'credits', 'assets', 'diningTables', 'feePlans', 'sales'];
+  const tables = ['products', 'customers', 'suppliers', 'feeBills', 'enrollments', 'courseBatches', 'courses', 'students', 'credits', 'assets', 'diningTables', 'feePlans', 'sales', 'stockTakes'];
   for (const t of tables) {
     const m = new Map<string, string>();
     try {
@@ -158,6 +158,16 @@ export async function serializeRow(table: string, row: Record<string, unknown>):
   if (table === 'assetRepairs' && clean.assetId != null) {
     clean.assetUid = fkToUid(maps, 'assets', clean.assetId);
   }
+  if (table === 'stockTakeLines') {
+    // countedQty: null serializes as explicit null — stripForUpload
+    // drops only undefined, so the uncounted distinction survives.
+    if (clean.takeId != null) clean.takeUid = fkToUid(maps, 'stockTakes', clean.takeId);
+    if (clean.productId != null) clean.productUid = fkToUid(maps, 'products', clean.productId);
+    // Local FKs stay OUT of the payload (quotations precedent:
+    // the *Uid fields above are the sync identity).
+    delete clean.takeId;
+    delete clean.productId;
+  }
   return clean;
 }
 
@@ -172,7 +182,7 @@ export async function serializeRow(table: string, row: Record<string, unknown>):
 // .where().equals() lookups that compare against numeric ids.
 async function buildReverseMaps(): Promise<Record<string, Map<string, string | number>>> {
   const maps: Record<string, Map<string, string | number>> = {};
-  const tables = ['products', 'customers', 'suppliers', 'feeBills', 'enrollments', 'courseBatches', 'courses', 'students', 'credits', 'assets', 'diningTables', 'feePlans', 'sales'];
+  const tables = ['products', 'customers', 'suppliers', 'feeBills', 'enrollments', 'courseBatches', 'courses', 'students', 'credits', 'assets', 'diningTables', 'feePlans', 'sales', 'stockTakes'];
   for (const t of tables) {
     const m = new Map<string, string | number>();
     try {
@@ -277,6 +287,13 @@ export async function deserializeRow(
   if (table === 'assetRepairs' && row.assetUid != null) {
     row.assetId = uidToKey(maps, 'assets', row.assetUid);
   }
+  if (table === 'stockTakeLines') {
+    // Mirror of the serialize branch: an unresolved FK resolves
+    // to null per the existing rule, *Uid kept. A line whose take
+    // has not downloaded yet stays orphaned until it arrives.
+    if (row.takeUid != null) row.takeId = uidToKey(maps, 'stockTakes', row.takeUid);
+    if (row.productUid != null) row.productId = uidToKey(maps, 'products', row.productUid);
+  }
   if (table === 'users') {
     if (typeof row.pin !== 'undefined') delete row.pin;
     // Dead pre-2.5 ['all'] value (section 3.9): maps to the full
@@ -297,6 +314,7 @@ const TERMINAL_STATUS: Record<string, string[]> = {
   feeBills: ['paid'],
   enrollments: ['completed', 'cancelled'],
   purchaseOrders: ['received', 'cancelled'],
+  stockTakes: ['completed'],
 };
 
 function clampCounters(table: string, row: Record<string, unknown>): void {

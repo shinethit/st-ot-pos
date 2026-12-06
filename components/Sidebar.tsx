@@ -7,7 +7,7 @@ import {
   LayoutDashboard, ShoppingCart, Package, BarChart3,
   Settings, Database, Users, DollarSign,
   LogOut, X, BookOpen, RotateCcw, FileText,
-  Truck, Wallet, Hammer, GraduationCap,
+  Truck, Wallet, Hammer, GraduationCap, ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -31,6 +31,7 @@ const NAV = [
       { name_my: 'ဈေးနှုန်းစာရင်း', href: '/quotations', icon: FileText, shortcut: null, perm: 'pos' },
       { name_my: 'Tools & Furniture', href: '/assets', icon: Hammer, shortcut: null, perm: 'edit_inventory' },
       { name_my: 'Supplier / ကုန်ပေးသူ', href: '/suppliers', icon: Truck, shortcut: null, perm: 'edit_inventory' },
+      { name_my: 'စတော့ကောက်', href: '/stock-takes', icon: ClipboardList, shortcut: null, perm: 'edit_inventory', module: 'stocktake' },
     ],
   },
   {

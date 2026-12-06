@@ -352,6 +352,7 @@ export default function SettingsPage() {
         fees: 'ကျောင်းလခ',
         courses: 'သင်တန်း',
         loyalty: 'Loyalty + အဆင့်',
+        stocktake: 'စတော့ကောက်',
       };
       if (!confirm(names[key] + ' ကို ပိတ်လိုက်ရင် သက်ဆိုင်ရာ ခလုတ်တွေ ပျောက်သွားမယ်။ Data တွေက မပျက်ပါ — ပြန်ဖွင့်ရင် အကုန်ပြန်ပေါ်ပါတယ်။ ဆက်လုပ်မည်လား?')) return;
     }
@@ -530,6 +531,7 @@ export default function SettingsPage() {
           { key: 'fees', nameMy: 'ကျောင်းလခ', nameEn: 'Fees', desc: 'လခစာရင်း၊ ကျောင်းသားစာရင်း၊ ကြွေးကျန်။ ပိတ်ရင် လခထုတ်ခြင်းနှင့် ငွေသွင်းခြင်း ခလုတ်များ ပျောက်မည်။' },
           { key: 'courses', nameMy: 'သင်တန်း', nameEn: 'Courses', desc: 'သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်။ ပိတ်ရင် အပ်နှံခြင်း ခလုတ်များ ပျောက်မည်။' },
           { key: 'loyalty', nameMy: 'Loyalty + အဆင့်', nameEn: 'Loyalty + Tiers', desc: 'အမှတ်ပေးခြင်း + အဆင့်အလိုက် အမှတ်ပိုရခြင်း။ ပိတ်ရင် အမှတ်ပေးခြင်း/သုံးခြင်းနဲ့ အဆင့်ပြခြင်း ပျောက်မည်။ Data တွေ မပျက်ပါ။' },
+          { key: 'stocktake', nameMy: 'စတော့ကောက်', nameEn: 'Stock-Take', desc: 'ပစ္စည်းလက်ကျန် အကုန်ရေတွက် + ကွာခြားမှု ပြင်ဆင်ခြင်း။ ပိတ်ရင် စတင်/ရေတွက်ခြင်း ခလုတ်များ ပျောက်မည်။ ပြီးခဲ့သော ကောက်ယူမှုများ မပျက်ပါ။' },
         ] as const).map(m => (
           <div key={m.key} className="flex items-center justify-between gap-3">
             <div className="min-w-0">
