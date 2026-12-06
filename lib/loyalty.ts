@@ -47,7 +47,7 @@ const positive = (v: unknown, fallback: number): number =>
 // tier2 x 2) because tierFor requires tier3 > tier2. The Settings
 // UI refuses to SAVE an invalid set, so this path only ever sees
 // corrupt or legacy rows. Unknown fields are ignored.
-export function resolveLoyaltySettings(s: Partial<LoyaltySettings> & Record<string, unknown>): LoyaltySettings {
+export function resolveLoyaltySettings(s: Partial<LoyaltySettings>): LoyaltySettings {
   const tier2 = positive(s.tier2Threshold, DEFAULT_LOYALTY.tier2Threshold);
   let tier3 = positive(s.tier3Threshold, DEFAULT_LOYALTY.tier3Threshold);
   if (!(tier3 > tier2)) tier3 = tier2 * 2;

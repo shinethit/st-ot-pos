@@ -177,6 +177,7 @@ export function BarcodeScanner({ open, onClose, onDetected }: BarcodeScannerProp
 
     async function scanFrame(ts: number) {
       if (detected) return;
+      if (!ctx) return;
       if (ts - lastScan > INTERVAL && video.readyState === video.HAVE_ENOUGH_DATA) {
         lastScan = ts;
         canvas.width = video.videoWidth;

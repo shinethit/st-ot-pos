@@ -570,7 +570,7 @@ export async function pushOutbox(): Promise<void> {
     const coalesced = Array.from(byKey.values()).sort((a, b) => a.createdAt - b.createdAt);
     for (const entry of coalesced) {
       if (entry.nextRetryAt && entry.nextRetryAt > Date.now()) continue;
-      const ref = doc(firestore, ...docPath(entry.table, shopUid, entry.uid));
+      const ref = doc(firestore, ...(docPath(entry.table, shopUid, entry.uid) as [string, ...string[]]));
       try {
         if (entry.op === 'delete') {
           await deleteDoc(ref);
@@ -633,7 +633,8 @@ export async function pushOutbox(): Promise<void> {
 // moved base stock instead of blindly overwriting it.
 export async function recordStockDelta(productKey: string, delta: number, baseStock: number): Promise<void> {
   try {
-    const row = await db.products.get(productKey);
+    const key = /^\d+$/.test(productKey) ? Number(productKey) : productKey;
+    const row = await db.products.get(key);
     const uid = row?.uid;
     if (!uid) return;
     const entries = await db.syncQueue.where('table').equals('products').toArray();

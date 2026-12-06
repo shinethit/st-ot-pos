@@ -41,7 +41,7 @@ export default function QuotationsPage() {
   const { session } = useAuth();
   const router = useRouter();
   const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    async () => (session?.userId ? db.users.get(session.userId) : undefined),
     [session?.userId]
   );
   const canDeleteSales = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('delete_sales');

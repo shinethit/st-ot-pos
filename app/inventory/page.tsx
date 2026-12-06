@@ -251,7 +251,7 @@ function ExpiryBadge({ ts }: { ts?: number }) {
 export default function InventoryPage() {
   const { session } = useAuth();
   const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    async () => (session?.userId ? db.users.get(session.userId) : undefined),
     [session?.userId]
   );
   const canViewCosts = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('view_costs');

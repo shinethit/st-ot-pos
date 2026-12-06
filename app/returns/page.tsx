@@ -384,7 +384,7 @@ export default function ReturnsPage() {
                   <div className="text-sm font-black">-{m.amount.toLocaleString()} MMK · {methodLabel(m.method)}</div>
                   <div className="text-[10px] opacity-60 truncate">{m.reason}{m.customerName ? ' · ' + m.customerName : ''}</div>
                 </div>
-                <button onClick={() => printRefundDocument({ items: [], refundTotal: m.amount, refundMethod: m.method, reason: m.reason, customerName: m.customerName, createdBy: m.createdBy, createdAt: m.createdAt, isReprint: true })}
+                <button onClick={() => printRefundDocument({ items: [], refundTotal: m.amount, refundMethod: m.method, reason: m.reason ?? '', customerName: m.customerName, createdBy: m.createdBy, createdAt: m.createdAt, isReprint: true })}
                   className="shrink-0 px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
                   ပြေစာ
                 </button>

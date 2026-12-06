@@ -42,7 +42,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
   const todayEnd = todayStart + 86400000;
 
   const todaySales = useMemo(() =>
-    (sales as { total: number; paymentMethod: string; createdBy: string; items: { name: string; quantity: number }[]; pointsEarned: number; isReturn?: boolean }[] || [])
+    (sales as { total: number; createdAt: number; paymentMethod: string; createdBy: string; items: { name: string; quantity: number }[]; pointsEarned: number; isReturn?: boolean }[] || [])
       .filter(s => s.createdAt >= todayStart && s.createdAt < todayEnd && !s.isReturn),
     [sales, todayStart, todayEnd]
   );
@@ -204,7 +204,7 @@ function StaffAnalysis({ sales }: { sales: ReturnType<typeof useLiveQuery> }) {
                   tick={{ fontSize: 11, fontWeight: 900 }} width={60} />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
-                  formatter={(v: number) => [`${v.toLocaleString()} MMK`, 'ရောင်းငွေ']} />
+                  formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} MMK`, 'ရောင်းငွေ']} />
                 <Bar dataKey="ရောင်းငွေ" fill="#8B6B4F" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -444,7 +444,7 @@ export default function AnalysisPage() {
                     <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 9, fontWeight: 900, opacity: 0.4 }}
                       tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)} />
                     <Tooltip contentStyle={{ backgroundColor: '#2C2420', border: 'none', borderRadius: '12px', color: '#FDFCF8', fontSize: 11 }}
-                      formatter={(v: number) => [`${v.toLocaleString()} MMK`]} />
+                      formatter={(v: number | undefined) => [`${(v ?? 0).toLocaleString()} MMK`]} />
                     <Bar dataKey="total" fill="#8B6B4F" radius={[3, 3, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>

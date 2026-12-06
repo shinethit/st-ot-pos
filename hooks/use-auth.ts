@@ -160,8 +160,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const staffListLive = useLiveQuery(() => db.users.toArray());
   const staffList = staffListLive ?? [];
   const mirrorRow = useLiveQuery(
-    () => {
-      if (!sessionRow || sessionRow.staffId === '__owner__') return Promise.resolve(undefined);
+    async () => {
+      if (!sessionRow || sessionRow.staffId === '__owner__') return undefined;
       return db.users.where('staffId').equals(sessionRow.staffId).first()
         .then(found => found ?? db.users.toArray().then(all => all.find(u => u.staffId === sessionRow.staffId || u.uid === sessionRow.staffId)))
         .catch(() => undefined);
@@ -254,7 +254,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const authMod = await import('firebase/auth');
       try {
         await Promise.race([
-          authMod.authStateReady(auth),
+          ((authMod as unknown as { authStateReady?: (auth: unknown) => Promise<unknown> }).authStateReady?.(auth) ?? Promise.resolve()),
           new Promise(resolve => setTimeout(resolve, 8000)),
         ]);
       } catch { /* timeout: fall through to the cached-identity check */ }

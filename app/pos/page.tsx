@@ -316,7 +316,7 @@ export default function PosPage() {
 
   // Permissions (same pattern as AppLayout): admin or 'apply_discount'
   const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    async () => (session?.userId ? db.users.get(session.userId) : undefined),
     [session?.userId]
   );
   const canDiscount = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('apply_discount');

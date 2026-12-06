@@ -402,7 +402,7 @@ export default function SettingsPage() {
   // (v2.5 fix for the pre-2.5 bug where edit always started empty).
   const openUserModal = (user?: User) => {
     setEditingUser(user ?? null);
-    setCustomPerms(user ? [...user.permissions] : [...(ROLE_DEFAULTS.cashier ?? ['pos'])]);
+    setCustomPerms((user ? [...user.permissions] : [...(ROLE_DEFAULTS.cashier ?? ['pos'])]) as PermKey[]);
     setIsUserModalOpen(true);
   }; // openUserModal
 
@@ -708,7 +708,7 @@ export default function SettingsPage() {
                 </Field>
               </div>
             )}
-            <button type="button" onClick={handleTestPrint} disabled={testBusy || (settings.printConnection !== 'dialog' && !pairedPrinterName)}
+            <button type="button" onClick={handleTestPrint} disabled={testBusy || ((settings.printConnection as 'dialog' | 'usb' | 'bluetooth') !== 'dialog' && !pairedPrinterName)}
               className="w-full py-3 rounded-2xl bg-[#2C2420] text-[#FDFCF8] font-black text-xs uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
               <Printer size={14} /> {testBusy ? 'ပို့နေသည်…' : 'Test Print ထုတ်မည်'}
             </button>

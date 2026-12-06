@@ -117,7 +117,7 @@ function AssetModal({ asset, onClose }: { asset?: Asset; onClose: () => void }) 
       updatedAt: Date.now(),
     };
     let savedId: number | undefined;
-    if (asset?.id) { await db.assets.update(asset.id, data); savedId = asset.id; }
+    if (asset?.id) { await db.assets.update(Number(asset.id), data); savedId = Number(asset.id); }
     else savedId = await db.assets.add(data);
     if (image && image.indexOf('http') !== 0 && savedId != null) {
       try { const m = await import('@/lib/cloudinary'); const row = await db.assets.get(savedId); if (row?.uid) await m.schedulePhotoUpload('assets', row.uid, 'data:image/jpeg;base64,' + image); } catch { /* pending marker stays; the migration job retries */ }

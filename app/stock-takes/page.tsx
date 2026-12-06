@@ -14,7 +14,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { roundQty, formatQty, formatLevels } from '@/lib/stock';
 import { printCountSheetDocument, printVarianceDocument } from '@/lib/print';
 import { format } from 'date-fns';
-import { Search, Plus, Printer, X, AlertTriangle } from 'lucide-react';
+import { Search, Plus, Printer, AlertTriangle } from 'lucide-react';
 
 // The one reason code a take writes. It is a StockLog reason-code
 // value only — it is deliberately NOT a chip in AdjustModal: a
@@ -44,7 +44,7 @@ function scopeLabel(take: StockTake): string {
 export default function StockTakesPage() {
   const { session } = useAuth();
   const userRecord = useLiveQuery(
-    () => session?.userId ? db.users.get(session.userId) : Promise.resolve(undefined),
+    async () => (session?.userId ? db.users.get(session.userId) : undefined),
     [session?.userId]
   );
   const canViewCosts = session?.role === 'admin' || (userRecord?.permissions ?? []).includes('view_costs');
@@ -78,7 +78,7 @@ export default function StockTakesPage() {
     [takes, selectedTakeId]
   );
   const selectedLines = useLiveQuery(
-    () => selectedTakeId != null ? db.stockTakeLines.where('takeId').equals(selectedTakeId).toArray() : Promise.resolve([]),
+    () => selectedTakeId != null ? db.stockTakeLines.where('takeId').equals(selectedTakeId).toArray() : Promise.resolve([] as StockTakeLine[]),
     [selectedTakeId]
   );
 

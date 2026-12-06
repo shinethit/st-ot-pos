@@ -568,7 +568,7 @@ export function GateFlow() {
   }
 
   if (switchNeeded) return <SwitchScreen />;
-  if (shopState === 'signed-out' || shopState === 'loading') return <EntryScreen />;
+  if (shopState === 'signed-out') return <EntryScreen />;
 
   // B2: CreateFirstStaff (and its PIN-less provisional bypass) is shown
   // ONLY once the staff snapshot has been received — or on a bound

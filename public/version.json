@@ -1,23 +1,13 @@
 {
-  "version": "2.8",
-  "buildNumber": 9,
+  "version": "2.9",
+  "buildNumber": 10,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "စတော့ကောက် (Stock-Take) အသစ် — ပစ္စည်းလက်ကျန်ကို အကုန်ရေတွက်၍ ကွာခြားမှုကို အတည်ပြုနိုင်ပြီ။ Module ဖွင့်ထားမှသာ စတင်/ရေတွက်နိုင်ပြီး၊ ပြီးခဲ့သော ကောက်ယူမှုများကို အမြဲပြန်ကြည့်နိုင်သည်။",
-    "ကောက်ယူမှုတစ်ခုချင်းစီအတွက် စနစ်လက်ကျန်ကို စတင်ချိန်တွင် ခဲထား၍၊ အတည်ပြုချိန်တွင် ကွာခြားမှုကိုသာ ပေါင်းထည့်ပါမည် — ရေတွက်နေစဉ် ရောင်းချမှုများလည်း မှန်ကန်စွာ ပါဝင်မည်။",
-    "မရေရသေးသော လိုင်းများသည် ကွာခြားမှု ၀ အဖြစ်မှတ်ပြီး၊ ရိုက်ထည့်သော ၀ သည်လည်း အရေအတွက်တစ်ခုအဖြစ် မှတ်ပါသည်။",
-    "ကွာခြားမှုရှိသော လိုင်းများသာ ပြန်စစ်ဆေးသည့် မျက်နှာပြင်တွင် ပြပြီး၊ အတည်ပြုပြီးသော ကောက်ယူမှုကို ပြင်၍မရ — မှားလျှင် ကောက်ယူမှုအသစ်ဖြင့် ပြင်ပါ။",
-    "ကွာခြားမှု တန်ဖိုးကို ဈေးနှုန်းကြည့်ခွင့်ရှိသူများသာ မြင်ရပြီး၊ ရေတွက်စာရွက်နှင့် ကွာခြားမှုအစီရင်ခံစာကို ထုတ်နိုင်ပြီ။",
-    "စတော့ကောက်ကြောင့် ငွေ၊ ရောင်း၊ အမှတ်များ လုံးဝမပြောင်းပါ — Stock မှတ်တမ်းတွင်သာ အကြောင်းရင်းနှင့်တကွ မှတ်တမ်းတင်ပါသည်။",
-    "Update အသစ်ရရှိလျှင် ၁၀ စက္ကန့်အတွင်း အလိုအလျောက် Update လုပ်ပါမည် — နှိပ်စရာမလို၊ ငြင်းစရာမရှိပါ။"
+    "Type စစ်ဆေးမှု အမှားများကို ရှင်းလင်းပြီးပြီ — Run လုပ်တိုင်း အမှားစာတန်း အရှည်ကြီး ထပ်ပေါ်မလာတော့ပါ။",
+    "Stock အရေအတွက် Sync နှင့် အသုံးမပြုသော Import တို့ကို ပြင်ဆင်ပြီးပြီ — App ၏ လုပ်ဆောင်ချက် မပြောင်းပါ။"
   ],
   "changesEn": [
-    "New Stock-Take — count all stock and confirm variances. Starting and counting need the module on; completed takes stay readable always.",
-    "Each take freezes the system quantity at start and applies only the variance at confirm, so sales made while counting stay correct.",
-    "Uncounted lines apply as zero variance, and a typed 0 counts as a real count.",
-    "The review screen shows variance lines only; a completed take cannot be edited — correct it with a new take.",
-    "Variance values are visible only with cost-view permission, and blank count sheets plus variance reports can be printed.",
-    "A stock-take never changes cash, sales or points — movements are logged in the stock history with the stock-take reason.",
-    "Updates now apply automatically within 10 seconds of a new version — no tap needed and no dismiss."
+    "Typecheck errors cleaned up — runs no longer print the long wall of error text.",
+    "Stock-delta sync key handling and an unused import tidied — no app behaviour changes."
   ]
 }
