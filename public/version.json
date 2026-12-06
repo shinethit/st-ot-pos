@@ -1,19 +1,21 @@
 {
-  "version": "2.6",
-  "buildNumber": 7,
+  "version": "2.7",
+  "buildNumber": 8,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "ပြေစာ၊ မီးဖိုချောင်၊ ဈေးနှုန်းစာရင်း၊ နေ့ပိတ်၊ Cash၊ လခနှင့် အပ်နှံမှု ပြေစာများ အားလုံး တစ်ခုတည်းသော Print စနစ်ဖြင့် ထုတ်နိုင်ပြီ — Popup ပိတ်ထားလျှင် အကြောင်းကြားပါမည်။",
-    "ပြေစာဟောင်း ပြန်ထုတ်နိုင်ပြီ — Returns နှင့် အကြွေးစာမျက်နှာများတွင် ပြေစာ ပြန်ထုတ်မည် ခလုတ်ပါပြီ။ ပြန်ထုတ်သော ပြေစာတွင် REPRINT ဟုပါပြီး မူရင်းရောင်းရက်ကို ပြပါမည်။",
-    "အကြွေးရောင်းလည်း ပြေစာထုတ်နိုင်ပြီ — ပေးရန် ကျန်ငွေပါဝင်ပါမည်။",
-    "Settings တွင် မိတ္တူအရေအတွက်၊ ခေါင်းစဉ်စာကြောင်း၊ အလိုအလျောက် Print နှင့် အစီရင်ခံစာ စာရွက်အရွယ်အစား ထည့်ထားပြီး Print Dialog အလိုအလျောက် ဖွင့်မည် ခလုတ်အမည်ကို အမှန်အတိုင်း ပြင်ထားပါသည်။",
-    "USB/Bluetooth Thermal Printer တိုက်ရိုက်ချိတ်ဆက်မှု (စမ်းသပ်ဆဲ) ထည့်ထားပါသည် — Chrome/Edge တွင် Printer ချိတ်ပြီး စမ်းထုတ်နိုင်သည်။ iPhone/iPad တွင် Browser Dialog (AirPrint) သာရပါသည်။"
+    "Loyalty + အဆင့် Module အသစ် — အမှတ်ပေးခြင်း၊ အမှတ်သုံးခြင်းနှင့် ပုံမှန်/ငွေ/ရွှေ အဆင့်များ။ Module ဖွင့်ထားမှသာ ပြပြီး၊ ပိတ်ထားလျှင် အမှတ်များ မပျက်ပါ။",
+    "Settings တွင် အမှတ်ရနှုန်း၊ အမှတ်တန်ဖိုး၊ အဆင့်သတ်မှတ်ချက်များနှင့် မြှောက်ကိန်းများကို ပြင်နိုင်ပြီ။",
+    "Return/Refund တွင် ပြန်အမ်းနည်းရွေးနိုင်ပြီ — မူရင်းနည်းနှင့် ကွဲလျှင် ပြေစာတွင် နှစ်မျိုးလုံးပြပြီး၊ Cash Session မျှော်မှန်းငွေတွင် မှန်ကန်စွာ ပါဝင်မည်။",
+    "အကြွေးပြန်အမ်းခြင်းနှင့် ဘောင်ချာမရှိ Refund ထည့်ထားပြီး၊ အကြွေးဆပ်ငွေ (ငွေသား) ကို Cash Session တွင် ထည့်တွက်ပြီ။",
+    "ပစ္စည်းပျက်စီး/သက်တမ်းကုန်လျှင် Stock နုတ်ခြင်းကို အကြောင်းရင်းနှင့်တကွ မှတ်တမ်းတင်ပြီး၊ လက်ကျန်ထက်ပိုနုတ်လျှင် ငြင်းပါမည်။",
+    "Service လိုင်းများ ပြန်အမ်းရာတွင် ဒသမအရေအတွက် အပြည့်ပြန်ရပြီး၊ Refund ပြေစာ ထုတ်နိုင်ပြီ။"
   ],
   "changesEn": [
-    "All receipts, kitchen tickets, quotations, day-close and cash reports, fee receipts and enrollment receipts now print through one shared print system — and a blocked popup now shows a message instead of failing silently.",
-    "Old receipts can be reprinted — the Returns detail and the Credits expanded view now have a reprint button. A reprint is marked REPRINT and shows the original sale date.",
-    "Credit sales now get a receipt button too, with the amount still owed shown on the receipt.",
-    "Settings now has copy count, a header line, auto-print and a separate report paper size, and the print-dialog toggle label now states what it really does.",
-    "Direct USB/Bluetooth thermal printing (experimental) was added — pair a printer in Chrome/Edge and test print. On iPhone/iPad only the browser dialog (AirPrint) is available."
+    "New Loyalty + Tiers module — points earning and redemption with Regular/Silver/Gold tiers. It only shows while the module is on; balances are kept when it is off.",
+    "Loyalty earn rate, point value, tier thresholds and multipliers are now editable in Settings.",
+    "Returns now let you choose the refund method — the receipt shows both methods when they differ, and the cash session expectation follows the money actually returned.",
+    "Credit returns and standalone refunds are added, and cash credit settlements now count toward the cash session.",
+    "Damaged/expired stock removals are now logged with a reason, and removing more than the balance on hand is refused.",
+    "Service lines now refund their full decimal quantity, and refund receipts can be printed."
   ]
 }

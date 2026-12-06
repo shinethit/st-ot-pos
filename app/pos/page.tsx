@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { db, type Product, type SaleItem, type Customer, type Credit, type ShopModules, getSettings } from '@/lib/db';
 import { roundQty, formatQty, formatLevels, hasRecipe, expandDeductions } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
+import { tierFor, effectiveTierSpend, resolveLoyaltySettings, earnPointsFor, type LoyaltySettings, DEFAULT_LOYALTY } from '@/lib/loyalty';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Search, Plus, Minus, Trash2, CreditCard, Banknote, ScanLine,
@@ -181,7 +182,9 @@ export default function PosPage() {
   // Tax + points settings (from Settings)
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxPct, setTaxPct] = useState(0);
-  const [pointsPerAmount, setPointsPerAmount] = useState(1000);
+  // Loyalty settings (v2.7): one resolved object from the settings
+  // row; every tunable parameter lives there, never hardcoded.
+  const [loyaltySettings, setLoyaltySettings] = useState<LoyaltySettings>(DEFAULT_LOYALTY);
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Customer
@@ -236,7 +239,7 @@ export default function PosPage() {
       setKpayQrFallback(s.kpayQrImage);
       setTaxEnabled(s.taxEnabled ?? false);
       setTaxPct(s.taxPct ?? 0);
-      setPointsPerAmount(s.pointsPerAmount > 0 ? s.pointsPerAmount : 1000);
+      setLoyaltySettings(resolveLoyaltySettings(s));
     });
   }, []);
 
@@ -639,16 +642,39 @@ export default function PosPage() {
   const subtotal = grossTotal - totalItemDiscount;
   const rawTxnDiscount = discountType === 'percent' ? (subtotal * discountValue) / 100 : discountValue;
   const txnDiscount = canDiscount ? rawTxnDiscount : 0;
-  const maxRedeem = currentCustomer ? Math.min(currentCustomer.points, Math.floor((subtotal - txnDiscount) / 10)) : 0;
-  const pointsDiscount = redeemPoints * 10;
+  // Loyalty gating (v2.7 design section 3.1): when the module is
+  // OFF, redeem is forced to 0 and nothing is earned, so the totals
+  // are exactly today's no-points totals. The redeem value and the
+  // earn rate come from settings — no hardcoded 10, no hardcoded
+  // rate. Tier is read from the PEAK effective spend BEFORE this
+  // sale (effectiveTierSpend: stored peakTotalSpent watermark,
+  // falling back to totalSpent; the crossing sale earns at the
+  // pre-sale tier); tierFor is pure.
+  // Credit sales earn nothing (the credit flow writes no Sale row
+  // and no customer write, unchanged).
+  const loyaltyOn = modules.loyalty === true;
+  const effectiveRedeemPoints = loyaltyOn ? redeemPoints : 0;
+  const maxRedeem = loyaltyOn && currentCustomer ? Math.min(currentCustomer.points, Math.floor((subtotal - txnDiscount) / loyaltySettings.pointsRedeemValue)) : 0;
+  const pointsDiscount = effectiveRedeemPoints * loyaltySettings.pointsRedeemValue;
   const taxAmount = taxEnabled ? Math.round((subtotal - txnDiscount - pointsDiscount) * taxPct / 100) : 0;
   const total = Math.max(0, subtotal - txnDiscount - pointsDiscount + taxAmount);
-  const pointsEarned = pointsPerAmount > 0 ? Math.floor(total / pointsPerAmount) : 0;
+  const customerTier = loyaltyOn && currentCustomer ? tierFor(effectiveTierSpend(currentCustomer), loyaltySettings) : null;
+  const pointsEarned = loyaltyOn && !isCreditMode ? earnPointsFor(total, loyaltySettings, customerTier?.multiplier ?? 1) : 0;
 
   // Quotation totals (v2.1): one shared shape for the quotation
   // modal, saveQuotationChanges and handleQuoteSave, matching the
   // checkout total shown in the cart.
-  const getTotals = () => ({ subtotal, subtotalDiscount: txnDiscount, itemDiscount: totalItemDiscount, taxAmount, total });
+  // Quotation totals (v2.7, loyalty design section 1.1): quotation
+  // totals EXCLUDE the points discount — a quotation is not a sale,
+  // no points are deducted for it, and conversion recomputes fresh
+  // with redeem reset to 0. Tax is recomputed without the points
+  // discount too, so the stored quote total equals the conversion
+  // total when no redeem is entered at checkout. Only the quotation
+  // save paths use this; checkout uses total directly.
+  const getQuoteTotals = () => {
+    const quoteTaxAmount = taxEnabled ? Math.round((subtotal - txnDiscount) * taxPct / 100) : 0;
+    return { subtotal, subtotalDiscount: txnDiscount, itemDiscount: totalItemDiscount, taxAmount: quoteTaxAmount, total: Math.max(0, subtotal - txnDiscount + quoteTaxAmount) };
+  };
 
   // Save edits to an existing quotation (F4: edit path)
   const saveQuotationChanges = async () => {
@@ -656,7 +682,7 @@ export default function PosPage() {
     const existing = await db.quotations.get(editQuotation.quotationId);
     if (!existing) { alert('ဈေးနှုန်းစာရင်း မတွေ့ပါ'); return; }
     if (existing.status === 'converted') { alert('အသုံးပြုပြီးသော ဈေးနှုန်းစာရင်းကို ပြင်ဆင်၍မရပါ'); return; }
-    const calc = getTotals();
+    const calc = getQuoteTotals();
     await db.quotations.update(editQuotation.quotationId, {
       items: cart,
       subtotal: calc.subtotal,
@@ -683,7 +709,7 @@ export default function PosPage() {
   const handleQuoteSave = async () => {
     if (editQuotation) { await saveQuotationChanges(); return; }
     if (cart.length === 0) return;
-    const calc = getTotals();
+    const calc = getQuoteTotals();
     const quoteNo = 'QT-' + format(new Date(), 'yyyyMMddHHmmss');
     const now = Date.now();
     await db.quotations.add({
@@ -750,7 +776,7 @@ export default function PosPage() {
           tableName: modules.tables ? selectedTable?.name : undefined,
           orderType: modules.tables ? orderType : undefined,
           customerId: selectedCustomer?.id,
-          pointsEarned, pointsRedeemed: redeemPoints,
+          pointsEarned, pointsRedeemed: effectiveRedeemPoints,
           paymentMethod,
           kpayPhone: paymentMethod === 'kpay' ? kpayPhone : undefined,
           createdAt: Date.now(), synced: 0,
@@ -761,9 +787,19 @@ export default function PosPage() {
           if (p) await db.products.update(need.productId, { stock: Math.max(0, roundQty(p.stock - need.amount)) });
         }
         if (currentCustomer?.id) {
+          // totalSpent += total is STILL written when the module is
+          // OFF (general customer history; the tier basis depends on
+          // it). The points key is NOT touched when OFF — the update
+          // omits it entirely instead of rewriting the same value.
+          // The peakTotalSpent watermark is written UNGATED, in this
+          // same paid-sale write: it is tier-basis history like
+          // totalSpent, and gating it would lose peaks earned while
+          // the module was OFF. Returns never write this key, so the
+          // watermark — and the tier — can never fall (DQ-3).
           await db.customers.update(currentCustomer.id, {
-            points: Math.max(0, (currentCustomer.points || 0) - redeemPoints) + pointsEarned,
+            ...(loyaltyOn ? { points: Math.max(0, (currentCustomer.points || 0) - effectiveRedeemPoints) + pointsEarned } : {}),
             totalSpent: (currentCustomer.totalSpent || 0) + total,
+            peakTotalSpent: Math.max(currentCustomer.peakTotalSpent ?? currentCustomer.totalSpent ?? 0, (currentCustomer.totalSpent || 0) + total),
           });
         }
         if (pendingConversion) {
@@ -883,7 +919,7 @@ export default function PosPage() {
       try {
         const s = await getSettings();
         if (!s.autoPrintReceipt || cart.length === 0) return;
-        await printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
+        await printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
       } catch { /* already reported by the print helper */ }
       try {
         const s = await getSettings();
@@ -1055,7 +1091,7 @@ export default function PosPage() {
                     <span>ဘောက်ချာ လျှော့</span><span className="font-mono">-{txnDiscount.toLocaleString()}</span>
                   </div>
                 )}
-                {currentCustomer && currentCustomer.points > 0 && (
+                {loyaltyOn && currentCustomer && currentCustomer.points > 0 && (
                   <div className="flex items-center justify-between pt-1 border-t border-white/10">
                     <span className="text-[#C5A880] flex items-center gap-1"><Gift size={10}/> မှတ် ({maxRedeem})</span>
                     <input type="number" min={0} max={maxRedeem}
@@ -1064,7 +1100,7 @@ export default function PosPage() {
                       onChange={e => setRedeemPoints(Math.min(maxRedeem, Math.max(0, parseInt(e.target.value) || 0)))} />
                   </div>
                 )}
-                {pointsDiscount > 0 && (
+                {loyaltyOn && pointsDiscount > 0 && (
                   <div className="flex justify-between text-[#C5A880]">
                     <span>မှတ်ကြေး</span><span className="font-mono">-{pointsDiscount.toLocaleString()}</span>
                   </div>
@@ -1096,7 +1132,7 @@ export default function PosPage() {
               ငွေချေမည်
             </button>
             <button
-              onClick={() => setIsCreditMode(true)}
+              onClick={() => { setRedeemPoints(0); setIsCreditMode(true); }}
               className={`py-2.5 rounded-xl font-black uppercase tracking-widest text-[10px] transition-colors flex items-center justify-center gap-1 ${
                 isCreditMode ? 'bg-amber-400 text-amber-900' : 'bg-white/10 text-white/60 hover:bg-white/20'
               }`}
@@ -1159,7 +1195,7 @@ export default function PosPage() {
             }`}>
             <User size={16} className={selectedCustomer ? 'text-[#C5A880]' : 'opacity-40'} />
             <span className="text-xs font-bold hidden sm:block max-w-[80px] truncate">
-              {currentCustomer?.name || 'ဝယ်သူ'}
+              {currentCustomer?.name || 'ဝယ်သူ'}{loyaltyOn && customerTier ? ' · ' + customerTier.nameMy : ''}
             </span>
           </button>
           {/* Logout button — visible on desktop */}
@@ -1234,7 +1270,7 @@ export default function PosPage() {
                 }`}>{c.name[0]}</div>
                 <div className="flex-1 min-w-0">
                   <div className="font-bold text-sm truncate">{c.name}</div>
-                  <div className="text-[9px] opacity-50">{c.phone} · {c.points} pts</div>
+                  <div className="text-[9px] opacity-50">{c.phone}{loyaltyOn ? ' · ' + c.points + ' pts' : ''}</div>
                 </div>
               </button>
             ))}
@@ -1395,7 +1431,7 @@ export default function PosPage() {
                     <span className="font-display italic text-lg opacity-60">ကျသင့်ငွေ</span>
                     <span className="font-mono text-2xl font-black text-[#2C2420]">{total.toLocaleString()} MMK</span>
                   </div>
-                  {currentCustomer && (
+                  {loyaltyOn && currentCustomer && (
                     <div className="mt-3 pt-3 border-t border-[#2C2420]/10 flex justify-between text-xs">
                       <span className="opacity-60">{currentCustomer.name}</span>
                       <span className="font-black text-emerald-600">+{pointsEarned} မှတ်</span>
@@ -1428,7 +1464,7 @@ export default function PosPage() {
                   </button>
                 )}
                   <button onClick={() => {
-                    void printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
+                    void printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: effectiveRedeemPoints, loyaltyLine: loyaltyOn && !isCreditMode && customerTier ? 'အဆင့်: ' + customerTier.nameMy : undefined, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
                     resetCart();
                   }} className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
                     <Printer size={16} /> ပြေစာထုတ်မည်
@@ -1528,8 +1564,13 @@ export default function PosPage() {
                 className="w-full rounded-xl p-3 text-xs focus:outline-none resize-none"
                 style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
               <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>
-                စုစုပေါင်း: {getTotals().total.toLocaleString()} MMK
+                စုစုပေါင်း: {getQuoteTotals().total.toLocaleString()} MMK
               </div>
+              {loyaltyOn && (
+                <div className="text-[10px] font-bold" style={{ color: 'var(--ink2)' }}>
+                  အမှတ်ကို ငွေချေချိန်မှ သုံးနိုင်သည်
+                </div>
+              )}
               <button onClick={handleQuoteSave} disabled={cart.length === 0}
                 className="w-full py-3 rounded-xl font-black text-xs uppercase tracking-widest disabled:opacity-40"
                 style={{ background: 'var(--gold)', color: 'var(--ink)' }}>

@@ -39,7 +39,7 @@ export function escapeHtml(s: string): string {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export type PrintDocKind = 'receipt' | 'kitchen' | 'quotation' | 'fee' | 'enrollment' | 'sample' | 'eod' | 'cash';
+export type PrintDocKind = 'receipt' | 'kitchen' | 'quotation' | 'fee' | 'enrollment' | 'sample' | 'eod' | 'cash' | 'refund';
 
 export interface PrintRow {
   label: string;
@@ -74,6 +74,11 @@ export interface PrintDoc {
   showShopContact?: boolean;
   headerLine?: string;
   heading?: string;
+  // Caller-supplied tier line (v2.7): the fresh-receipt caller sets
+  // this; reprint builders never do (the tier at sale time is not
+  // stored, and printing today's tier on an old receipt would
+  // misstate history). Rendered as one centred line, pipeline-wide.
+  loyaltyLine?: string;
   isReprint?: boolean;
   edgeMarkers?: boolean;
   dateLabel?: string;
@@ -225,6 +230,9 @@ export function buildPrintHtml(doc: PrintDoc): string {
       h += dividerHtml();
     }
   }
+  if (doc.loyaltyLine) {
+    h += '<div class="c b">' + escapeHtml(doc.loyaltyLine) + '</div>';
+  }
   for (const cl of doc.centerLines) {
     if (cl.breakBefore) {
       h += dividerHtml();
@@ -318,6 +326,7 @@ export interface ReceiptArgs {
   orderType?: 'dine-in' | 'takeaway' | 'delivery';
   pointsEarned: number;
   pointsRedeemed: number;
+  loyaltyLine?: string;
   paymentMethod: string;
   kpayPhone?: string;
   customerName?: string;
@@ -330,6 +339,7 @@ export interface ReceiptArgs {
 export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): PrintDoc {
   const doc = baseDoc(settings, 'receipt', 'ပြေစာ');
   doc.isReprint = !!args.isReprint;
+  if (args.loyaltyLine) doc.loyaltyLine = args.loyaltyLine;
   doc.dateLabel = '';
   doc.metaLines = [
     { label: 'ရက်စွဲ:', value: new Date(args.createdAt ?? Date.now()).toLocaleString('my-MM') },
@@ -355,7 +365,11 @@ export function buildReceiptDoc(args: ReceiptArgs, settings: AppSettings): Print
     doc.totalLines.push({ label: 'အခွန်:', value: args.taxAmount.toLocaleString() + ' MMK' });
   }
   if (args.pointsRedeemed > 0) {
-    doc.totalLines.push({ label: 'မှတ်ကြေး:', value: '-' + (args.pointsRedeemed * 10).toLocaleString() + ' MMK' });
+    // v2.7: the redeem value is a setting, read here (one of the
+    // three former hardcoded-10 sites). Old rows have no stored
+    // redeem value, so reprints use the current setting.
+    const redeemValue = (settings.pointsRedeemValue ?? 10) > 0 ? (settings.pointsRedeemValue ?? 10) : 10;
+    doc.totalLines.push({ label: 'မှတ်ကြေး:', value: '-' + (args.pointsRedeemed * redeemValue).toLocaleString() + ' MMK' });
   }
   doc.totalLines.push({ label: 'ကျသင့်ငွေ', value: args.total.toLocaleString() + ' MMK', bold: true, breakBefore: true });
   doc.postTotals = [
@@ -523,6 +537,8 @@ export interface CashStats {
   totalSales: number;
   dayExpenses: number;
   expectedCash: number;
+  movementIn?: number;
+  movementOut?: number;
   count: number;
 }
 
@@ -541,22 +557,30 @@ export function buildCashDoc(session: CashSessionLike, stats: CashStats, closing
   if (closing !== null) {
     lastRows.push({ label: 'စစ်ဆေးတွေ့ Cash', value: closing.toLocaleString() + ' Ks', bold: true });
   }
+  // v2.7: movement totals (cashMovements, session-id rule) are
+  // shown only when the caller supplies them, so pre-v2.7 callers
+  // keep byte-identical output.
+  const mainRows: PrintRow[] = [
+    { label: 'ရောင်းအားစုစုပေါင်း (' + stats.count + ' ကြိမ်)', value: stats.totalSales.toLocaleString() + ' Ks' },
+    { label: '— Cash', value: stats.cashSales.toLocaleString() + ' Ks' },
+    { label: '— KPay', value: stats.kpaySales.toLocaleString() + ' Ks' },
+    { label: '— Card', value: stats.cardSales.toLocaleString() + ' Ks' },
+    { label: '— အကြွေးရောင်း', value: stats.creditsTotal.toLocaleString() + ' Ks' },
+    { label: 'ကုန်ကျစရိတ်', value: '-' + stats.dayExpenses.toLocaleString() + ' Ks' },
+  ];
+  if (typeof stats.movementIn === 'number') {
+    mainRows.push({ label: 'ငွေဝင် (Movement)', value: '+' + stats.movementIn.toLocaleString() + ' Ks' });
+  }
+  if (typeof stats.movementOut === 'number') {
+    mainRows.push({ label: 'ငွေထွက် (Movement)', value: '-' + stats.movementOut.toLocaleString() + ' Ks' });
+  }
   doc.sections = [
     {
       rows: [
         { label: 'ဖွင့်ချိန်ငွေ', value: session.openingCash.toLocaleString() + ' Ks', bold: true },
       ],
     },
-    {
-      rows: [
-        { label: 'ရောင်းအားစုစုပေါင်း (' + stats.count + ' ကြိမ်)', value: stats.totalSales.toLocaleString() + ' Ks' },
-        { label: '— Cash', value: stats.cashSales.toLocaleString() + ' Ks' },
-        { label: '— KPay', value: stats.kpaySales.toLocaleString() + ' Ks' },
-        { label: '— Card', value: stats.cardSales.toLocaleString() + ' Ks' },
-        { label: '— အကြွေးရောင်း', value: stats.creditsTotal.toLocaleString() + ' Ks' },
-        { label: 'ကုန်ကျစရိတ်', value: '-' + stats.dayExpenses.toLocaleString() + ' Ks' },
-      ],
-    },
+    { rows: mainRows },
     { rows: lastRows },
   ];
   if (closing !== null) {
@@ -748,6 +772,9 @@ function rasterLines(doc: PrintDoc): RasterLine[] {
     if (doc.centerLines.length > 0 || doc.footer) {
       lines.push({ kind: 'divider' });
     }
+  }
+  if (doc.loyaltyLine) {
+    lines.push({ kind: 'text', text: doc.loyaltyLine, center: true, bold: true });
   }
   for (const cl of doc.centerLines) {
     if (cl.breakBefore) lines.push({ kind: 'divider' });
@@ -1354,6 +1381,71 @@ export async function printCreditReprint(credit: Credit): Promise<boolean> {
     creditRemaining: owed,
   }, settings);
   return printDocumentOrAlert(doc);
+}
+
+// Refund receipt (v2.7, refund design section 6): a PrintDoc caller,
+// never a bespoke window.open function. Fresh prints build from the
+// just-computed calcRefund values; reprints build from STORED data
+// (return row / credit + audit row / movement) — never from the
+// stored return row's inherited taxAmount/discountType. Title is
+// never the sale-receipt title. NO tendered/change lines. The points
+// line appears only when the caller knows points were deducted.
+// Checkout never depends on printing: callers print after commit.
+export interface RefundArgs {
+  items: SaleItem[];
+  refundTotal: number;
+  // v2.7 repair (M3): the total-line label. Credit callers pass the
+  // debt-reduction label when no cash moved (overpaid == 0, or an
+  // audit-row reprint whose amount is the debt reduction, not cash
+  // refunded). Unset = the cash-refund label used by every other
+  // caller (sale-attached returns, standalone refunds).
+  totalLabel?: string;
+  refundMethod: string;
+  originalMethod?: string;
+  originalSaleRef?: string;
+  reason: string;
+  customerName?: string;
+  createdBy: string;
+  createdAt?: number;
+  isReprint?: boolean;
+  pointsReversed?: number;
+}
+
+export function buildRefundDoc(args: RefundArgs, settings: AppSettings): PrintDoc {
+  const doc = baseDoc(settings, 'refund', 'ပြန်အမ်းငွေ ပြေစာ / REFUND');
+  doc.isReprint = !!args.isReprint;
+  doc.heading = 'ပြန်အမ်းငွေ ပြေစာ / REFUND';
+  doc.metaLines = [
+    { label: 'ရက်စွဲ:', value: new Date(args.createdAt ?? Date.now()).toLocaleString('my-MM') },
+    { label: 'ရောင်းသူ:', value: args.createdBy },
+  ];
+  if (args.originalSaleRef) {
+    doc.metaLines.push({ label: 'မူရင်းဘောင်ချာ:', value: args.originalSaleRef });
+  }
+  if (args.customerName) {
+    doc.metaLines.push({ label: 'ဝယ်သူ:', value: args.customerName });
+  }
+  doc.itemLines = saleItemLines(args.items);
+  doc.totalLines = [
+    { label: args.totalLabel ?? 'ပြန်အမ်းငွေ', value: args.refundTotal.toLocaleString() + ' MMK', bold: true },
+  ];
+  doc.postTotals = [
+    { label: 'ပြန်အမ်းနည်း:', value: methodLabelForPrint(args.refundMethod) },
+  ];
+  if (args.originalMethod && args.originalMethod !== args.refundMethod) {
+    doc.postTotals.push({ label: 'မူရင်းနည်းလမ်း:', value: methodLabelForPrint(args.originalMethod) });
+  }
+  doc.centerLines.push({ text: 'အကြောင်းရင်း: ' + args.reason });
+  if (args.pointsReversed && args.pointsReversed > 0) {
+    doc.centerLines.push({ text: 'အမှတ်နုတ်: -' + args.pointsReversed });
+  }
+  doc.footer = settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်';
+  return doc;
+}
+
+export async function printRefundDocument(args: RefundArgs): Promise<boolean> {
+  const settings = await getSettings();
+  return printDocumentOrAlert(buildRefundDoc(args, settings));
 }
 
 // Test print through the CURRENT connection, forced to one copy,

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { db, type Sale, type SaleItem, type Product } from '@/lib/db';
-import { printSaleReprint } from '@/lib/print';
+import { db, type Sale, type SaleItem, type Product, getActiveCashSessionId } from '@/lib/db';
+import { printSaleReprint, printRefundDocument } from '@/lib/print';
 import { roundQty, formatQty, expandDeductions } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -20,6 +20,20 @@ export default function ReturnsPage() {
   const [restockItems, setRestockItems] = useState(true);
   const [done, setDone] = useState(false);
   const [refundAmount, setRefundAmount] = useState(0);
+  // Refund method (v2.7): chosen at return time, defaulting to the
+  // original sale's method. The return row stores it as paymentMethod
+  // (the cash-effect channel) + refundMethod, preserving the original
+  // in originalPaymentMethod.
+  const [refundMethod, setRefundMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
+  const [lastRefund, setLastRefund] = useState<null | { items: SaleItem[]; amount: number; method: string; originalMethod?: string; originalSaleRef?: string; reason: string; pointsReversed: number }>(null);
+  // Standalone refunds (v2.7 section 7): movement-only, no sale.
+  const [showStandalone, setShowStandalone] = useState(false);
+  const [standaloneAmount, setStandaloneAmount] = useState('');
+  const [standaloneMethod, setStandaloneMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
+  const [standaloneReason, setStandaloneReason] = useState('');
+  const [standaloneCustomer, setStandaloneCustomer] = useState('');
+  const cashMovements = useLiveQuery(() => db.cashMovements.orderBy('createdAt').reverse().toArray());
+  const standaloneRefunds = useMemo(() => (cashMovements || []).filter(m => m.type === 'refund' && !m.creditId), [cashMovements]);
 
   const allProducts = useLiveQuery(() => db.products.toArray());
 
@@ -29,6 +43,7 @@ export default function ReturnsPage() {
   // Line identity (v2.1 §C.2): plain lines keep lineKey == productId,
   // so pre-2.1 records stay valid; modified lines use the stored lineKey.
   const lineKeyOf = (item: SaleItem): string => item.lineKey ?? item.productId;
+  const methodLabel = (m: string) => m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'Card';
 
   const recentSales = useLiveQuery(() =>
     db.sales.where('createdAt').aboveOrEqual(Date.now() - 30 * 24 * 60 * 60 * 1000).reverse().toArray()
@@ -55,6 +70,8 @@ export default function ReturnsPage() {
     sale.items.forEach(i => { defaults[lineKeyOf(i)] = Math.max(0, i.quantity - ((sale.returnedItems ?? {})[lineKeyOf(i)] || 0)); });
     setReturnItems(defaults);
     setReturnReason('');
+    setRefundMethod(sale.paymentMethod);
+    setLastRefund(null);
     setDone(false);
     setRefundAmount(sale.total);
   };
@@ -65,7 +82,13 @@ export default function ReturnsPage() {
     setReturnItems({});
     setReturnReason('');
     setRefundAmount(0);
+    setRefundMethod('cash');
+    setLastRefund(null);
   };
+
+  // All lines stock-exempt (v2.7 section 8): the restock toggle
+  // is meaningless and hidden with a note instead.
+  const allStockExempt = selectedSale ? selectedSale.items.every(i => i.productId.startsWith('svc_') || (i.recipeSnapshot ?? []).length > 0 || allProducts?.find(p => p.id === (i.isBatch ? i.productId.replace('_batch', '') : i.productId))?.isService === true) : false;
 
   const calcRefund = (items: Record<string, number>) => {
     if (!selectedSale) return 0;
@@ -80,35 +103,68 @@ export default function ReturnsPage() {
     const original = selectedSale?.items.find(i => lineKeyOf(i) === lineKey);
     const already = (selectedSale?.returnedItems ?? {})[lineKey] || 0;
     const remaining = Math.max(0, (original?.quantity || 0) - already);
-    const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, modules.units ? roundQty(qty) : Math.floor(qty))) };
+    // Service fix (v2.7 section 8.1): decimal svc_ quantities
+    // are silently floored when Units is OFF. Service lines ALWAYS
+    // use roundQty, keyed off the LINE itself (the svc_ lookup
+    // returns undefined) — the Units module is irrelevant here.
+    const isServiceLine = (original?.productId ?? '').startsWith('svc_') || original?.area != null || allProducts?.find(p => p.id === (original?.isBatch ? original.productId.replace('_batch', '') : original?.productId))?.isService === true;
+    const next = { ...returnItems, [lineKey]: Math.min(remaining, Math.max(0, isServiceLine ? roundQty(qty) : (modules.units ? roundQty(qty) : Math.floor(qty)))) };
     setReturnItems(next);
     setRefundAmount(calcRefund(next));
   };
 
   // မှားရောင်းမိတာ — ဘောင်ချာ လုံးဝဖျက်မည်
+  // v2.7 section 3.6: a sale that already had a partial return must
+  // restock and reverse ONLY the not-yet-returned share. Deleting
+  // with the old full amounts double-subtracted. Prior returns stay
+  // recorded; only the remainder is reversed here.
   const handleDeleteSale = async (sale: Sale) => {
-    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်။ Return တွင် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ။`)) return;
+    const returned = sale.returnedItems ?? {};
+    const hasPriorReturns = Object.values(returned).some(q => q > 0);
+    if (!confirm(`ဘောင်ချာကို လုံးဝဖျက်မည်လား?\n${sale.total.toLocaleString()} MMK — Stock နှင့် ပါဝင်ပစ္စည်း ပြန်တိုးပေးမည်။ Return တွင် ပါဝင်ပစ္စည်း ပြန်မတိုးပါ။${hasPriorReturns ? '\nယခင် Return များ မှတ်တမ်းအတိုင်း ကျန်ပြီး၊ မပြန်ရသေးသော အစိတ်အပိုင်းကိုသာ ပြန်နုတ်ပါမည်။' : ''}`)) return;
+    const remainingItems = sale.items.map(i => ({ ...i, quantity: Math.max(0, roundQty(i.quantity - (returned[lineKeyOf(i)] || 0))) })).filter(i => i.quantity > 0);
     // Delete restores BOTH own stock and recipe ingredients (§B.8
     // asymmetry: a partial return does NOT restore ingredients).
     // Lines with a recipeSnapshot expand the snapshot; lines without
     // one (pre-2.1 sales) take the own-stock path.
-    const needs = expandDeductions(sale.items, (id: string) => allProducts?.find((p: Product) => p.id === id));
+    const needs = expandDeductions(remainingItems, (id: string) => allProducts?.find((p: Product) => p.id === id));
     for (const need of needs) {
       const p = await db.products.get(need.productId);
       if (p && !p.isService) { await db.products.update(need.productId, { stock: roundQty(p.stock + need.amount) }); try { const m = await import('@/lib/sync'); await m.recordStockDelta(need.productId, need.amount, p.stock); } catch { /* absolute-value outbox entry already queued */ } }
     }
     if (sale.customerId) {
       const cust = await db.customers.get(sale.customerId);
-      if (cust) await db.customers.update(sale.customerId, {
-        points: Math.max(0, cust.points - (sale.pointsEarned || 0)),
-        totalSpent: Math.max(0, cust.totalSpent - sale.total),
-      });
+      if (cust) {
+        const remainingRatio = remainingItems.reduce((s, item) => s + ((item.price - item.discountAmount) * item.quantity), 0);
+        const discountRatio = sale.subtotal > 0 ? sale.total / sale.subtotal : 1;
+        const remainingRefund = Math.round(remainingRatio * discountRatio);
+        const pointsToReverse = sale.total > 0 ? Math.round((sale.pointsEarned || 0) * remainingRefund / sale.total) : 0;
+        await db.customers.update(sale.customerId, {
+          points: Math.max(0, cust.points - pointsToReverse),
+          totalSpent: Math.max(0, cust.totalSpent - remainingRefund),
+        });
+      }
     }
     await db.sales.delete(sale.id!);
   };
 
+  // v2.7: the whole return commits in ONE Dexie transaction
+  // (return row + returnedItems merge + restock + customer reversal),
+  // re-reading the original sale inside it — a mid-handler failure
+  // can no longer commit the row without the merge. Reason is
+  // REQUIRED (DQ-1). The return row stores paymentMethod = the
+  // CHOSEN refund channel (the single cash-effect channel) with the
+  // original preserved, and taxAmount/discountType fixed to the
+  // zeroed values (the spread inherited the originals). NO
+  // cashMovements row and NO expense row is written for a
+  // sale-attached refund. Sync-delta bookkeeping runs AFTER commit:
+  // it touches syncQueue, which is outside the transaction scope.
+  // Points/totalSpent reversal is NEVER gated by the loyalty module
+  // (history correction); redeemed points are NOT restored (DQ-11).
   const handleReturn = async () => {
     if (!selectedSale?.id) return;
+    const reason = returnReason.trim();
+    if (!reason) return alert('အကြောင်းရင်း ဖြည့်ပါ');
     // Cap each line at the not-yet-returned quantity, keyed by lineKey.
     const cappedReturnItems: Record<string, number> = {};
     selectedSale.items.forEach(i => {
@@ -117,61 +173,113 @@ export default function ReturnsPage() {
     });
     const totalQty = Object.values(cappedReturnItems).reduce((s, q) => s + q, 0);
     if (totalQty === 0) return alert('ပြန်ပေးသည့် ပစ္စည်း မရွေးရသေးပါ');
-    const cappedRefund = calcRefund(cappedReturnItems);
-
-    const returnSaleItems = selectedSale.items
-      .filter(i => (cappedReturnItems[lineKeyOf(i)] || 0) > 0)
-      .map(i => ({ ...i, quantity: cappedReturnItems[lineKeyOf(i)] }));
-
-    await db.sales.add({
-      ...selectedSale, uid: undefined, id: undefined, returnedItems: undefined, updatedAt: Date.now(),
-      items: returnSaleItems,
-      total: -cappedRefund, subtotal: -cappedRefund,
-      discountAmount: 0, discountValue: 0, pointsEarned: 0, pointsRedeemed: 0,
-      createdAt: Date.now(), synced: 0,
-      createdBy: session?.username ?? 'unknown',
-      isReturn: true, returnReason, originalSaleId: selectedSale.id,
-    } as Sale & { isReturn: boolean; returnReason: string; originalSaleId: string });
-
-    const mergedReturnedItems: Record<string, number> = { ...(selectedSale.returnedItems ?? {}) };
-    selectedSale.items.forEach(i => {
-      mergedReturnedItems[lineKeyOf(i)] = ((selectedSale.returnedItems ?? {})[lineKeyOf(i)] || 0) + (cappedReturnItems[lineKeyOf(i)] || 0);
-    });
-    await db.sales.update(selectedSale.id, { returnedItems: mergedReturnedItems });
-
-    if (restockItems) {
-      // No ingredient restore on a partial return (§B.8): lines with a
-      // recipeSnapshot are skipped entirely; only own-stock lines
-      // restock, with the §G.2 conversion factor and roundQty.
-      for (const item of returnSaleItems) {
-        if (item.productId.startsWith('svc_')) continue;
-        if ((item.recipeSnapshot ?? []).length > 0) continue;
-        const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
-        const p = await db.products.get(realProductId);
-        if (!p || p.isService) continue;
-        const factor = item.isBatch
-          ? (item.batchSize ?? 1)
-          : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
-        await db.products.update(realProductId, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
-        try { const m = await import('@/lib/sync'); await m.recordStockDelta(realProductId, item.quantity * factor, p.stock); } catch { /* absolute-value outbox entry already queued */ }
-      }
-    }
-
-    if (selectedSale.customerId) {
-      const cust = await db.customers.get(selectedSale.customerId);
-      if (cust) {
-        const pointsToDeduct = selectedSale.total > 0
-          ? Math.round((selectedSale.pointsEarned || 0) * cappedRefund / selectedSale.total)
-          : 0;
-        await db.customers.update(selectedSale.customerId, {
-          points: Math.max(0, cust.points - Math.min(pointsToDeduct, cust.points)),
-          totalSpent: Math.max(0, cust.totalSpent - cappedRefund),
+    const stockDeltas: Array<{ productId: string; delta: number; baseStock: number }> = [];
+    let appliedRefund = 0;
+    let appliedItems: SaleItem[] = [];
+    let appliedPoints = 0;
+    try {
+      await db.transaction('rw', db.sales, db.products, db.customers, async () => {
+        const fresh = await db.sales.get(selectedSale.id!);
+        if (!fresh) throw new Error('SALE_GONE');
+        const freshReturned = fresh.returnedItems ?? {};
+        const freshCapped: Record<string, number> = {};
+        fresh.items.forEach(i => {
+          const already = freshReturned[lineKeyOf(i)] || 0;
+          freshCapped[lineKeyOf(i)] = Math.min(cappedReturnItems[lineKeyOf(i)] || 0, Math.max(0, i.quantity - already));
         });
-      }
+        const freshQty = Object.values(freshCapped).reduce((s, q) => s + q, 0);
+        if (freshQty === 0) throw new Error('ALREADY_RETURNED');
+        const freshRefund = calcRefund(freshCapped);
+        const freshItems = fresh.items
+          .filter(i => (freshCapped[lineKeyOf(i)] || 0) > 0)
+          .map(i => ({ ...i, quantity: freshCapped[lineKeyOf(i)] }));
+        await db.sales.add({
+          ...fresh, uid: undefined, id: undefined, returnedItems: undefined, updatedAt: Date.now(),
+          items: freshItems,
+          total: -freshRefund, subtotal: -freshRefund,
+          discountAmount: 0, discountValue: 0, discountType: 'fixed' as const, taxAmount: 0,
+          pointsEarned: 0, pointsRedeemed: 0,
+          paymentMethod: refundMethod, refundMethod, originalPaymentMethod: fresh.paymentMethod,
+          createdAt: Date.now(), synced: 0,
+          createdBy: session?.username ?? 'unknown',
+          isReturn: true, returnReason: reason, originalSaleId: fresh.id,
+        } as Sale & { isReturn: boolean; returnReason: string; originalSaleId: string });
+        const mergedReturnedItems: Record<string, number> = { ...freshReturned };
+        fresh.items.forEach(i => {
+          mergedReturnedItems[lineKeyOf(i)] = (freshReturned[lineKeyOf(i)] || 0) + (freshCapped[lineKeyOf(i)] || 0);
+        });
+        await db.sales.update(fresh.id!, { returnedItems: mergedReturnedItems });
+        if (restockItems && !allStockExempt) {
+          // No ingredient restore on a partial return (§B.8): lines with a
+          // recipeSnapshot are skipped entirely; only own-stock lines
+          // restock, with the §G.2 conversion factor and roundQty.
+          for (const item of freshItems) {
+            if (item.productId.startsWith('svc_')) continue;
+            if ((item.recipeSnapshot ?? []).length > 0) continue;
+            const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+            const p = await db.products.get(realProductId);
+            if (!p || p.isService) continue;
+            const factor = item.isBatch
+              ? (item.batchSize ?? 1)
+              : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
+            await db.products.update(realProductId, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
+            stockDeltas.push({ productId: realProductId, delta: item.quantity * factor, baseStock: p.stock });
+          }
+        }
+        let pointsToDeduct = 0;
+        if (fresh.customerId) {
+          const cust = await db.customers.get(fresh.customerId);
+          if (cust) {
+            pointsToDeduct = fresh.total > 0
+              ? Math.round((fresh.pointsEarned || 0) * freshRefund / fresh.total)
+              : 0;
+            await db.customers.update(fresh.customerId, {
+              points: Math.max(0, cust.points - Math.min(pointsToDeduct, cust.points)),
+              totalSpent: Math.max(0, cust.totalSpent - freshRefund),
+            });
+          }
+        }
+        appliedRefund = freshRefund;
+        appliedItems = freshItems;
+        appliedPoints = pointsToDeduct;
+      });
+    } catch (e) {
+      if (e instanceof Error && e.message === 'ALREADY_RETURNED') { alert('ဤပစ္စည်းများ ပြန်ပေးပြီးဖြစ်သည်'); return; }
+      if (e instanceof Error && e.message === 'SALE_GONE') { alert('ဘောင်ချာ မတွေ့ပါ'); return; }
+      alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+      return;
     }
-
+    for (const d of stockDeltas) {
+      try { const m = await import('@/lib/sync'); await m.recordStockDelta(d.productId, d.delta, d.baseStock); } catch { /* absolute-value outbox entry already queued */ }
+    }
+    setRefundAmount(appliedRefund);
+    setLastRefund({ items: appliedItems, amount: appliedRefund, method: refundMethod, originalMethod: selectedSale.paymentMethod, originalSaleRef: String(selectedSale.id ?? '').slice(-8), reason, pointsReversed: appliedPoints });
     setDone(true);
-    setTimeout(() => closeModal(), 2000); // auto-close after 2s
+  };
+
+  // Standalone refund (v2.7 section 7): a cashMovements row ONLY —
+  // no Sale row, no stock/points/sales effects. sessionId is captured
+  // OUTSIDE any transaction, at write time; undefined = unassigned.
+  const handleStandaloneRefund = async () => {
+    if (!canDeleteSales) return;
+    const amount = parseFloat(standaloneAmount) || 0;
+    if (amount <= 0) return alert('ပမာဏ ဖြည့်ပါ');
+    if (!standaloneReason.trim()) return alert('အကြောင်းရင်း ဖြည့်ပါ');
+    const sessionId = await getActiveCashSessionId();
+    await db.cashMovements.add({
+      sessionId,
+      type: 'refund',
+      amount,
+      method: standaloneMethod,
+      reason: standaloneReason.trim(),
+      customerName: standaloneCustomer.trim() || undefined,
+      createdBy: session?.username ?? 'unknown',
+      createdAt: Date.now(),
+    });
+    setStandaloneAmount('');
+    setStandaloneReason('');
+    setStandaloneCustomer('');
+    setShowStandalone(false);
   };
 
   return (
@@ -256,6 +364,55 @@ export default function ReturnsPage() {
         </div>
       </div>
 
+      {/* Standalone refund + return history (v2.7 sections 6–7) */}
+      {canDeleteSales && (
+        <div className="flex justify-end mb-3">
+          <button onClick={() => setShowStandalone(true)}
+            className="px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-widest border"
+            style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+            ဘောင်ချာမပါဘဲ ပြန်အမ်းမည်
+          </button>
+        </div>
+      )}
+      {standaloneRefunds.length > 0 && (
+        <div className="mb-6">
+          <h3 className="text-xs font-black uppercase tracking-widest opacity-50 mb-2">ဘောင်ချာမပါ ပြန်အမ်းမှုများ</h3>
+          <div className="space-y-2">
+            {standaloneRefunds.map(m => (
+              <div key={m.id} className="rounded-xl border p-3 flex items-center justify-between gap-3" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-black">-{m.amount.toLocaleString()} MMK · {methodLabel(m.method)}</div>
+                  <div className="text-[10px] opacity-60 truncate">{m.reason}{m.customerName ? ' · ' + m.customerName : ''}</div>
+                </div>
+                <button onClick={() => printRefundDocument({ items: [], refundTotal: m.amount, refundMethod: m.method, reason: m.reason, customerName: m.customerName, createdBy: m.createdBy, createdAt: m.createdAt, isReprint: true })}
+                  className="shrink-0 px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                  ပြေစာ
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {(allReturns || []).filter(s => s.isReturn).length > 0 && (
+        <div className="mb-6">
+          <h3 className="text-xs font-black uppercase tracking-widest opacity-50 mb-2">ပြန်ပေးမှု မှတ်တမ်း</h3>
+          <div className="space-y-2">
+            {(allReturns || []).filter(s => s.isReturn).map(s => (
+              <div key={s.id} className="rounded-xl border p-3 flex items-center justify-between gap-3" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-black">-{Math.abs(s.total).toLocaleString()} MMK · {methodLabel(s.paymentMethod)}</div>
+                  <div className="text-[10px] opacity-60 truncate">{s.returnReason || ''}</div>
+                </div>
+                <button onClick={() => printRefundDocument({ items: s.items, refundTotal: Math.abs(s.total), refundMethod: s.refundMethod || s.paymentMethod, originalMethod: s.originalPaymentMethod, originalSaleRef: s.originalSaleId ? String(s.originalSaleId).slice(-8) : undefined, reason: s.returnReason || '', customerName: s.customerName, createdBy: s.createdBy, createdAt: s.createdAt, isReprint: true })}
+                  className="shrink-0 px-3 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                  ပြေစာ
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {selectedSale && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
           <div className="absolute inset-0 bg-black/50" onClick={closeModal} />
@@ -277,7 +434,7 @@ export default function ReturnsPage() {
                     const already = (selectedSale.returnedItems ?? {})[key] || 0;
                     const remaining = Math.max(0, item.quantity - already);
                     const product = allProducts?.find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
-                    const isDecimalLine = modules.units && !item.isBatch && !item.area && !!product?.allowDecimal;
+                    const isDecimalLine = (!item.isBatch && !item.area && (item.productId.startsWith('svc_') || !!product?.isService)) || (modules.units && !item.isBatch && !item.area && !!product?.allowDecimal);
                     const step = isDecimalLine ? 0.5 : 1;
                     return (
                     <div key={key} className="flex items-center justify-between gap-3">
@@ -317,12 +474,38 @@ export default function ReturnsPage() {
 
                 <div className="space-y-3 mb-4">
                   <div>
-                    <label className="text-[9px] font-black uppercase tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း</label>
+                    <label className="text-[9px] font-black uppercase tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပြန်အမ်းနည်း</label>
+                    <div className="flex gap-2">
+                      {(['cash', 'kpay', 'card'] as const).map(m => (
+                        <button key={m} onClick={() => setRefundMethod(m)}
+                          className="flex-1 py-2 rounded-lg text-xs font-black border"
+                          style={refundMethod === m ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                          {methodLabel(m)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[9px] font-black uppercase tracking-widest mb-2 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း (မဖြစ်မနေ)</label>
+                    <div className="flex gap-2 mb-2">
+                      {['ပစ္စည်းချို့ယွင်း', 'ဆိုဒ်မကိုက်', 'အခြား'].map(chip => (
+                        <button key={chip} onClick={() => setReturnReason(chip)}
+                          className="flex-1 py-2 rounded-lg text-xs font-black border"
+                          style={returnReason === chip ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
                     <input type="text" value={returnReason} onChange={e => setReturnReason(e.target.value)}
                       placeholder="ပစ္စည်းချို့ယွင်း / ဆိုဒ်မကိုက် / အခြား..."
                       className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none"
                       style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
                   </div>
+                  {allStockExempt ? (
+                    <div className="p-3 rounded-xl text-[10px] font-bold" style={{ background: 'var(--card2)', color: 'var(--ink-light)' }}>
+                      ဤဘောင်ချာတွင် ဝန်ဆောင်မှုများ/ချက်ပြုတ်ပစ္စည်းများသာ ပါဝင်သောကြောင့် Stock ပြန်တိုးခြင်း မရှိပါ။
+                    </div>
+                  ) : (
                   <div className="flex items-center justify-between p-3 rounded-xl" style={{ background: 'var(--card2)' }}>
                     <div>
                       <div className="text-sm font-black" style={{ color: 'var(--ink)' }}>Stock ပြန်ထည့်မည်</div>
@@ -337,6 +520,7 @@ export default function ReturnsPage() {
                       <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${restockItems ? 'left-6' : 'left-1'}`} />
                     </button>
                   </div>
+                  )}
                 </div>
 
                 <div className="flex gap-2 items-start p-3 rounded-xl bg-amber-50 border border-amber-100 mb-4 text-xs text-amber-700 font-bold">
@@ -365,9 +549,76 @@ export default function ReturnsPage() {
                 </div>
                 <h2 className="font-display italic text-2xl" style={{ color: 'var(--ink)' }}>Return မှတ်ပြီးပါပြီ</h2>
                 <p className="text-sm" style={{ color: 'var(--ink2)' }}>{refundAmount.toLocaleString()} MMK ပြန်အမ်းမည်</p>
-                <p className="text-[9px] font-bold animate-pulse" style={{ color: 'var(--ink-light)' }}>ခဏနေ အလိုအလျောက် ပိတ်မည်...</p>
+                {lastRefund && (
+                  <button onClick={() => printRefundDocument({ items: lastRefund.items, refundTotal: lastRefund.amount, refundMethod: lastRefund.method, originalMethod: lastRefund.originalMethod, originalSaleRef: lastRefund.originalSaleRef, reason: lastRefund.reason, customerName: selectedSale?.customerName, createdBy: session?.username ?? 'unknown', pointsReversed: lastRefund.pointsReversed })}
+                    className="px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest"
+                    style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                    ပြန်အမ်းပြေစာ ထုတ်မည်
+                  </button>
+                )}
+                <button onClick={closeModal}
+                  className="px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest border block mx-auto"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                  ပိတ်မည်
+                </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Standalone refund modal (v2.7 section 7): movement-only */}
+      {showStandalone && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setShowStandalone(false)} />
+          <div className="relative w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4 border max-h-[92vh] overflow-y-auto" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            <div className="flex justify-between items-center">
+              <h2 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>ဘောင်ချာမပါဘဲ ပြန်အမ်းမည်</h2>
+              <button onClick={() => setShowStandalone(false)} className="p-1.5 rounded-full hover:opacity-70"><X size={20} style={{ color: 'var(--ink)' }} /></button>
+            </div>
+            <div className="text-[10px] font-bold opacity-50">ရောင်းအား/Stock/အမှတ် ပြောင်းလဲမှု မရှိပါ။ Cash စာရင်းသာ မှတ်တမ်းတင်ပါသည်။</div>
+            <div>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (MMK)</label>
+              <input type="number" min="1" inputMode="decimal" value={standaloneAmount} onChange={e => setStandaloneAmount(e.target.value)}
+                className="w-full rounded-xl py-3 px-4 font-mono font-black text-xl focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
+            </div>
+            <div>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပြန်အမ်းနည်း</label>
+              <div className="flex gap-2">
+                {(['cash', 'kpay', 'card'] as const).map(m => (
+                  <button key={m} onClick={() => setStandaloneMethod(m)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                    style={standaloneMethod === m ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                    {methodLabel(m)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း (မဖြစ်မနေ)</label>
+              <div className="flex gap-2 mb-2">
+                {['ပစ္စည်းချို့ယွင်း', 'ဆိုဒ်မကိုက်', 'အခြား'].map(chip => (
+                  <button key={chip} onClick={() => setStandaloneReason(chip)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                    style={standaloneReason === chip ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                    {chip}
+                  </button>
+                ))}
+              </div>
+              <input type="text" value={standaloneReason} onChange={e => setStandaloneReason(e.target.value)} placeholder="အကြောင်းရင်း ရေးပါ"
+                className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
+            </div>
+            <div>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ဝယ်သူ အမည် (ရွေးချယ်နိုင်)</label>
+              <input type="text" value={standaloneCustomer} onChange={e => setStandaloneCustomer(e.target.value)} placeholder="အမည်"
+                className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
+            </div>
+            <div className="flex gap-3">
+              <button onClick={() => setShowStandalone(false)} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
+              <button onClick={handleStandaloneRefund}
+                className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs"
+                style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                ပြန်အမ်းမှု သိမ်းမည်
+              </button>
+            </div>
           </div>
         </div>
       )}

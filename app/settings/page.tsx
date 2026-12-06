@@ -8,10 +8,12 @@ import {
 import { buildSampleReceiptDoc, openDialogPrint, printSupportsUsb, printSupportsBluetooth, getPairedPrinterName, pairPrinter, unpairPrinter, printTestPage } from '@/lib/print';
 import { downscaleDataUrl, photoSrc, schedulePhotoUploadForSettings, startPhotoMigrationIfNeeded } from '@/lib/cloudinary';
 import { DEFAULT_MODULES } from '@/lib/modules';
+import { resolveLoyaltySettings } from '@/lib/loyalty';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useAuth } from '@/hooks/use-auth';
 import {
   TrendingUp,
+  Award,
   Barcode,
   Store, Printer, Shield, Users, Lock, Plus, Edit2, X,
   Eye, EyeOff, Trash2, Upload, Check, Smartphone, Copy, CheckCheck, RefreshCw,
@@ -197,6 +199,39 @@ export default function SettingsPage() {
   const [versionMsg, setVersionMsg] = useState<string | null>(null);
   const [versionError, setVersionError] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Loyalty drafts (v2.7): text drafts committed ONLY by the
+  // block's save button, with validation + a field-level error —
+  // the auto-save handleChange would otherwise persist every
+  // half-typed value. The block is hidden while the module is OFF,
+  // but the stored values round-trip through every other save
+  // because handleChange saves the whole settings state.
+  const [loyaltyDraft, setLoyaltyDraft] = useState({ pointsPerAmount: '1000', pointsRedeemValue: '10', tier2Threshold: '500000', tier3Threshold: '2000000', tier1Multiplier: '1', tier2Multiplier: '1.5', tier3Multiplier: '2' });
+  const [loyaltyError, setLoyaltyError] = useState('');
+  const [loyaltyLoaded, setLoyaltyLoaded] = useState(false);
+  useEffect(() => {
+    if (loyaltyLoaded) return;
+    getSettings().then(s => {
+      const r = resolveLoyaltySettings(s);
+      setLoyaltyDraft({ pointsPerAmount: String(r.pointsPerAmount), pointsRedeemValue: String(r.pointsRedeemValue), tier2Threshold: String(r.tier2Threshold), tier3Threshold: String(r.tier3Threshold), tier1Multiplier: String(r.tier1Multiplier), tier2Multiplier: String(r.tier2Multiplier), tier3Multiplier: String(r.tier3Multiplier) });
+      setLoyaltyLoaded(true);
+    });
+  }, [loyaltyLoaded]);
+  const saveLoyaltySettings = () => {
+    const rate = parseFloat(loyaltyDraft.pointsPerAmount);
+    const redeem = parseFloat(loyaltyDraft.pointsRedeemValue);
+    const t2 = parseFloat(loyaltyDraft.tier2Threshold);
+    const t3 = parseFloat(loyaltyDraft.tier3Threshold);
+    const m1 = parseFloat(loyaltyDraft.tier1Multiplier);
+    const m2 = parseFloat(loyaltyDraft.tier2Multiplier);
+    const m3 = parseFloat(loyaltyDraft.tier3Multiplier);
+    if (!(rate > 0)) return setLoyaltyError('အမှတ်ရနှုန်း မှာ 0 ထက် ကြီးရမည်။');
+    if (!(redeem > 0)) return setLoyaltyError('အမှတ်တန်ဖိုး (MMK/pt) မှာ 0 ထက် ကြီးရမည်။');
+    if (!(t2 > 0)) return setLoyaltyError('ငွေ အဆင့် သတ်မှတ်ချက် မှာ 0 ထက် ကြီးရမည်။');
+    if (!(t3 > t2)) return setLoyaltyError('ရွှေ အဆင့် သတ်မှတ်ချက်မှာ ငွေ အဆင့်ထက် ကြီးရမည်။');
+    if (!(m1 > 0) || !(m2 > 0) || !(m3 > 0)) return setLoyaltyError('အဆင့်တိုင်းအတွက် မြှောက်ကိန်း မှာ 0 ထက် ကြီးရမည်။');
+    setLoyaltyError('');
+    handleChange({ pointsPerAmount: rate, pointsRedeemValue: redeem, tier2Threshold: t2, tier3Threshold: t3, tier1Multiplier: m1, tier2Multiplier: m2, tier3Multiplier: m3 });
+  };
   const [pairedPrinterName, setPairedPrinterName] = useState<string | null>(null);
   const [pairedKitchenName, setPairedKitchenName] = useState<string | null>(null);
   const [usbSupported, setUsbSupported] = useState(false);
@@ -316,6 +351,7 @@ export default function SettingsPage() {
         expiry: 'သက်တမ်းကုန်',
         fees: 'ကျောင်းလခ',
         courses: 'သင်တန်း',
+        loyalty: 'Loyalty + အဆင့်',
       };
       if (!confirm(names[key] + ' ကို ပိတ်လိုက်ရင် သက်ဆိုင်ရာ ခလုတ်တွေ ပျောက်သွားမယ်။ Data တွေက မပျက်ပါ — ပြန်ဖွင့်ရင် အကုန်ပြန်ပေါ်ပါတယ်။ ဆက်လုပ်မည်လား?')) return;
     }
@@ -493,6 +529,7 @@ export default function SettingsPage() {
           { key: 'expiry', nameMy: 'သက်တမ်းကုန်', nameEn: 'Expiry', desc: 'သက်တမ်းကုန် ရက် ထည့်ခြင်း + သတိပေးချက်များ။ ပိတ်ရင် သက်တမ်းကုန် သတိပေးချက်များ ပျောက်မည်။' },
           { key: 'fees', nameMy: 'ကျောင်းလခ', nameEn: 'Fees', desc: 'လခစာရင်း၊ ကျောင်းသားစာရင်း၊ ကြွေးကျန်။ ပိတ်ရင် လခထုတ်ခြင်းနှင့် ငွေသွင်းခြင်း ခလုတ်များ ပျောက်မည်။' },
           { key: 'courses', nameMy: 'သင်တန်း', nameEn: 'Courses', desc: 'သင်တန်း၊ အတန်းခွဲ၊ အပ်နှံမှု၊ နေရာဦးရေ ကန့်သတ်။ ပိတ်ရင် အပ်နှံခြင်း ခလုတ်များ ပျောက်မည်။' },
+          { key: 'loyalty', nameMy: 'Loyalty + အဆင့်', nameEn: 'Loyalty + Tiers', desc: 'အမှတ်ပေးခြင်း + အဆင့်အလိုက် အမှတ်ပိုရခြင်း။ ပိတ်ရင် အမှတ်ပေးခြင်း/သုံးခြင်းနဲ့ အဆင့်ပြခြင်း ပျောက်မည်။ Data တွေ မပျက်ပါ။' },
         ] as const).map(m => (
           <div key={m.key} className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -819,6 +856,53 @@ export default function SettingsPage() {
           )}
         </div>
       </Section>
+
+      {/* 3d. Loyalty + Tiers (v2.7) — hidden while the module is OFF.
+          The stored values round-trip through saves while hidden. */}
+      {modules.loyalty && (
+      <Section icon={<Award size={18} />} title="Loyalty + အဆင့်">
+        <p className="text-[9px] font-bold opacity-50 -mt-2">အဆင့်ကို ဝယ်သူ ရောက်ဖူးသော အမြင့်ဆုံး စုစုပေါင်းဝယ်ယူငွေ မှ အလိုအလျောက် တွက်ပါသည်။ အဆင့်တက်လျှင် ချက်ချင်းပြောင်းပြီး၊ Return ကြောင့် ဘယ်တော့မှ အဆင့်မကျပါ။ အကျိုးခံစားခွင့်မှာ အမှတ်ပိုရခြင်းသာ ဖြစ်ပါသည်။</p>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="အမှတ်ရနှုန်း — ဘယ်လောက် MMK ရောင်းရင် 1 မှတ် ရမလဲ">
+            <input className={inp} type="number" min="1" step="1" value={loyaltyDraft.pointsPerAmount}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, pointsPerAmount: e.target.value }))} />
+          </Field>
+          <Field label="အမှတ်တန်ဖိုး (MMK / 1 မှတ်)">
+            <input className={inp} type="number" min="1" step="1" value={loyaltyDraft.pointsRedeemValue}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, pointsRedeemValue: e.target.value }))} />
+          </Field>
+          <Field label="ငွေ အဆင့် — စုစုပေါင်း ရောင်းအား (MMK)">
+            <input className={inp} type="number" min="1" step="1000" value={loyaltyDraft.tier2Threshold}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, tier2Threshold: e.target.value }))} />
+          </Field>
+          <Field label="ရွှေ အဆင့် — စုစုပေါင်း ရောင်းအား (MMK)">
+            <input className={inp} type="number" min="1" step="1000" value={loyaltyDraft.tier3Threshold}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, tier3Threshold: e.target.value }))} />
+          </Field>
+          <Field label="ပုံမှန် အဆင့် မြှောက်ကိန်း (×)">
+            <input className={inp} type="number" min="0.1" step="0.1" value={loyaltyDraft.tier1Multiplier}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, tier1Multiplier: e.target.value }))} />
+          </Field>
+          <Field label="ငွေ အဆင့် မြှောက်ကိန်း (×)">
+            <input className={inp} type="number" min="0.1" step="0.1" value={loyaltyDraft.tier2Multiplier}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, tier2Multiplier: e.target.value }))} />
+          </Field>
+          <Field label="ရွှေ အဆင့် မြှောက်ကိန်း (×)">
+            <input className={inp} type="number" min="0.1" step="0.1" value={loyaltyDraft.tier3Multiplier}
+              onChange={e => setLoyaltyDraft(d => ({ ...d, tier3Multiplier: e.target.value }))} />
+          </Field>
+        </div>
+        {loyaltyError && (
+          <p className="text-xs font-black text-red-500">{loyaltyError}</p>
+        )}
+        <button onClick={saveLoyaltySettings}
+          className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs"
+          style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+          Loyalty ဆက်တင် သိမ်းမည်
+        </button>
+        <p className="text-[9px] font-bold opacity-40">Module ပိတ်ထားစဉ် သိမ်းဆည်းလျှင်လည်း ဤတန်ဖိုးများ မပျက်ပါ — ပြန်ဖွင့်လျှင် အတိုင်းပြန်ရပါသည်။</p>
+      </Section>
+      )}
 
       {/* 3c. Barcode Toggle */}
       <Section icon={<Barcode size={18} />} title="Barcode သတ်မှတ်ချက်">

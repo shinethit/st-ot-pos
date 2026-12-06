@@ -320,6 +320,13 @@ export interface Customer {
   phone: string;
   points: number;
   totalSpent: number;
+  // Peak spend watermark (v2.7 repair, DQ-3 never-downgrade):
+  // the highest lifetime totalSpent ever reached. Optional and
+  // schemaless — NO Dexie bump, NO stored tier field; the tier
+  // stays computed-on-read from max(totalSpent, peakTotalSpent).
+  // Raised ONLY by the paid-sale checkout write; returns never
+  // touch it. Absent rows seed lazily (peak ?? totalSpent).
+  peakTotalSpent?: number;
   createdAt: number;
 }
 
@@ -333,6 +340,12 @@ export interface Sale {
   discountValue: number;
   taxAmount?: number;
   customerId?: string;
+  // Display-name snapshot for return reprints (v2.7 repair): the
+  // Returns page already reads s.customerName / selectedSale's
+  // customerName, but no writer stored it. POS writing it is a
+  // SEPARATE decision — NOT added in this round; the field stays
+  // optional so unwritten rows keep reading undefined.
+  customerName?: string;
   pointsEarned: number;
   pointsRedeemed: number;
   returnedItems?: Record<string, number>;
@@ -349,6 +362,12 @@ export interface Sale {
   isReturn?: boolean;
   returnReason?: string;
   originalSaleId?: string;
+  // Refund method (v2.7): on every new return row, paymentMethod
+  // holds the CHOSEN refund channel (the cash-effect channel) and
+  // refundMethod repeats it, so readers never infer which field
+  // means what. originalPaymentMethod preserves the sale's method.
+  refundMethod?: 'cash' | 'kpay' | 'card';
+  originalPaymentMethod?: 'cash' | 'kpay' | 'card';
 }
 
 export interface SaleItem {
@@ -464,6 +483,7 @@ export interface Credit {
   total: number;             // စုစုပေါင်း အကြွေးပမာဏ
   paidAmount: number;        // ပြန်ပေးပြီးသော ပမာဏ
   status: 'open' | 'partial' | 'paid';
+  returnedItems?: Record<string, number>;  // v2.7: credit returns, same lineKey rule as Sale
   dueDate?: number;          // ရေးမင်းနေ့ (optional)
   createdAt: number;
   createdBy: string;
@@ -476,6 +496,7 @@ export interface CreditPayment {
   id?: string;
   creditId: string;
   amount: number;
+  method?: 'cash' | 'kpay' | 'card';  // v2.7: settlement method; negative audit rows carry the refund method
   note?: string;
   createdAt: number;
   createdBy: string;
@@ -484,6 +505,50 @@ export interface CreditPayment {
 }
 
 // App Settings (Shop + KPay + Printer + Sync)
+// Cash movements (v2.7, refund design section 4.1): the ONLY cash
+// channel for credit returns, standalone refunds and cash credit
+// settlements. Sale-attached refunds NEVER write a movement (the
+// negative Sale row is their channel); saleId stays unset for them.
+// amount is ALWAYS > 0; direction comes from type. sessionId is
+// captured at write time; undefined means no session was open and
+// the movement belongs to NO session, ever. Local-only: not in
+// SYNC_TABLES / SYNC_HOOK_TABLES — the cloud phase owns sync.
+export interface CashMovement {
+  id?: number;
+  sessionId?: number;
+  type: 'refund' | 'cashIn' | 'cashOut' | 'creditSettlement';
+  amount: number;
+  method: 'cash' | 'kpay' | 'card';
+  saleId?: string;
+  creditId?: string;
+  reason?: string;
+  customerName?: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+// Stock logs (v2.7, refund design section 9.1): APPEND-ONLY audit
+// for AdjustModal removals/additions and edit-form stock sets. No
+// update/delete code path may exist for this table. POS checkout,
+// returns restock, voucher intake and PO receive are NOT logged
+// here — each already has a source document. costAtWriteOff is a
+// snapshot because Product.cost is mutable. Local-only: not synced.
+export interface StockLog {
+  id?: number;
+  productId: string;
+  productName: string;
+  oldStock: number;
+  newStock: number;
+  delta: number;
+  reason: string;
+  note?: string;
+  costAtWriteOff: number;
+  value: number;
+  unit?: string;  // v2.7 repair: base-unit name snapshot for history level formatting
+  createdBy: string;
+  createdAt: number;
+}
+
 // Shop-type module toggles. Core features (sales, quotations,
 // inventory, dashboard) are always on; each flag gates only the
 // creation/entry UI of its module. History is never gated.
@@ -495,6 +560,7 @@ export interface ShopModules {
   expiry: boolean;
   fees: boolean;     // NEW in 2.4 — default OFF
   courses: boolean;  // NEW in 2.4 — default OFF
+  loyalty: boolean;  // NEW in 2.7 — Loyalty + Tiers, default OFF
 }
 
 export interface AppSettings {
@@ -534,6 +600,17 @@ export interface AppSettings {
   // Sync
   // Business rules
   pointsPerAmount: number;   // e.g. 1 point per 1000 MMK
+  // Loyalty + Tiers (v2.7): all tunable parameters are editable
+  // Settings, so retuning never needs a code version. Every field
+  // must be > 0 (validated in Settings); tier3Threshold must be
+  // greater than tier2Threshold. Resolved with defaults by
+  // resolveLoyaltySettings() in lib/loyalty.ts.
+  pointsRedeemValue: number;  // MMK per point, default 10
+  tier2Threshold: number;     // peak spend, default 500000
+  tier3Threshold: number;     // peak spend, default 2000000
+  tier1Multiplier: number;    // earn multiplier, default 1
+  tier2Multiplier: number;    // earn multiplier, default 1.5
+  tier3Multiplier: number;    // earn multiplier, default 2
   // Pricing
   globalMarkupPct: number;
   taxPct: number;
@@ -572,6 +649,8 @@ export class PosDatabase extends Dexie {
   courseBatches!: Table<CourseBatch>;
   enrollments!: Table<Enrollment>;
   syncQueue!: Table<SyncQueueEntry>;
+  cashMovements!: Table<CashMovement>;
+  stockLogs!: Table<StockLog>;
 
   constructor() {
     // Renamed in v2.1; pre-2.1 data is copied once at boot (see
@@ -760,6 +839,46 @@ export class PosDatabase extends Dexie {
       enrollments: '++id, batchId, studentId, customerId, status, createdAt',
       syncQueue: '++id, table, uid, createdAt',
     });
+
+    // Version 12 — v2.7 refund integration: two new tables
+    // (cashMovements, stockLogs). All 27 version-11 store strings
+    // are redeclared byte-identical. No upgrade() function: the new
+    // tables start empty and no existing row is transformed. The
+    // typed-but-schemaless field additions (Sale refund fields,
+    // Credit.returnedItems, CreditPayment.method) need no version
+    // change on their own. The refund design doc's v11 references
+    // are STALE: the Firebase phase (v2.5) took version 11.
+    this.version(12).stores({
+      products: '++id, barcode, sku, name, category, updatedAt',
+      sales: '++id, createdAt, synced, customerId',
+      customers: '++id, customerId, phone, name',
+      vouchers: '++id, voucherNo, createdAt',
+      users: '++id, username, role, staffId',
+      syncLogs: '++id, lastSync',
+      expenses: '++id, category, date, createdAt',
+      authSessions: '++id, userId, loginAt, username',
+      credits: '++id, customerId, status, createdAt',
+      creditPayments: '++id, creditId, createdAt',
+      settings: '++id',
+      priceLogs: '++id, productId, createdAt',
+      suppliers: '++id, name, createdAt',
+      purchaseOrders: '++id, supplierId, status, createdAt',
+      cashSessions: '++id, openedAt, closedAt',
+      assets: '++id, category, condition, createdAt',
+      assetRepairs: '++id, assetId, createdAt',
+      diningTables: '++id, name, active',
+      quotations: '++id, quoteNo, status, createdAt, customerId',
+      feePlans: '++id, grade, active',
+      students: '++id, studentId, grade, guardianPhone, name',
+      feeBills: '++id, studentId, status, dueDate, createdAt',
+      feePayments: '++id, billId, enrollmentId, createdAt',
+      courses: '++id, name, active',
+      courseBatches: '++id, courseId, startDate, active',
+      enrollments: '++id, batchId, studentId, customerId, status, createdAt',
+      syncQueue: '++id, table, uid, createdAt',
+      cashMovements: '++id, sessionId, type, createdAt',
+      stockLogs: '++id, productId, createdAt',
+    });
   }
 }
 
@@ -846,6 +965,18 @@ export async function getActiveSession(): Promise<AuthSession | undefined> {
   return db.authSessions.orderBy('loginAt').last();
 }
 
+// Active cash session id (v2.7, M2 repair): the first row without
+// closedAt in NEWEST-first order — orderBy('openedAt').reverse(),
+// the SAME query as app/cash/page.tsx (sessions list + the
+// activeSession find). toArray() was oldest-first and could pick
+// a stale unclosed session. Read OUTSIDE any write transaction,
+// at write time. Returns undefined when no session is open;
+// callers must store undefined (unassigned), never backfill.
+export async function getActiveCashSessionId(): Promise<number | undefined> {
+  const sessions = await db.cashSessions.orderBy('openedAt').reverse().toArray();
+  return sessions.find(s => !s.closedAt)?.id;
+}
+
 export async function saveStaffSession(staffId: string, shopUid: string): Promise<AuthSession> {
   await db.authSessions.clear();
   const id = await db.authSessions.add({ staffId, shopUid, loginAt: Date.now() });
@@ -890,6 +1021,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   btWriteUuid: '00002af1-0000-1000-8000-00805f9b34fb',
   btNotifyUuid: '00002af0-0000-1000-8000-00805f9b34fb',
   pointsPerAmount: 1000,
+  pointsRedeemValue: 10,
+  tier2Threshold: 500000,
+  tier3Threshold: 2000000,
+  tier1Multiplier: 1,
+  tier2Multiplier: 1.5,
+  tier3Multiplier: 2,
   globalMarkupPct: 30,
   taxPct: 0,
   taxEnabled: false,
@@ -897,7 +1034,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // New shops start Core-only; existing shops are auto-detected once
   // in the AppLayout gate (lib/modules.ts). Must match the inline
   // all-false literal there; db.ts must NOT import lib/modules.ts.
-  modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false },
+  modules: { service: false, units: false, recipe: false, tables: false, expiry: false, fees: false, courses: false, loyalty: false },
 };
 
 export async function saveSettings(updates: Partial<AppSettings>): Promise<void> {

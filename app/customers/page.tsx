@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 import { db, type Customer } from '@/lib/db';
+import { DEFAULT_MODULES } from '@/lib/modules';
+import { tierDisplay, effectiveTierSpend, resolveLoyaltySettings } from '@/lib/loyalty';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Plus, Search, Edit2, Trash2, Phone, Award, TrendingUp, X } from 'lucide-react';
 
@@ -11,6 +13,9 @@ export default function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
 
   const allCustomers = useLiveQuery(() => db.customers.toArray());
+  const settingsRow = useLiveQuery(() => db.settings.toCollection().first());
+  const loyaltyOn = (settingsRow?.modules ?? DEFAULT_MODULES).loyalty === true;
+  const loyaltySettings = resolveLoyaltySettings(settingsRow ?? {});
 
   const filteredCustomers = React.useMemo(() => {
     const customers = allCustomers || [];
@@ -109,12 +114,14 @@ export default function CustomersPage() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-4 pt-4 border-t" style={{ borderColor: 'var(--line)' }}>
+              {loyaltyOn && (
               <div>
                 <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>
                   <Award size={11} className="inline mr-1" />ရမှတ်
                 </div>
                 <div className="font-mono font-black text-xl" style={{ color: 'var(--gold)' }}>{customer.points}</div>
               </div>
+              )}
               <div>
                 <div className="text-[9px] font-black uppercase tracking-widest mb-1" style={{ color: 'var(--ink-light)' }}>
                   <TrendingUp size={11} className="inline mr-1" />စုစုပေါင်း
@@ -122,6 +129,11 @@ export default function CustomersPage() {
                 <div className="font-mono font-black text-base" style={{ color: 'var(--ink)' }}>{customer.totalSpent.toLocaleString()}</div>
               </div>
             </div>
+            {loyaltyOn && (
+              <div className="pt-3 mt-4 border-t text-xs font-black" style={{ borderColor: 'var(--line)', color: 'var(--gold)' }}>
+                {tierDisplay(effectiveTierSpend(customer), loyaltySettings)}
+              </div>
+            )}
           </div>
         ))}
       </div>

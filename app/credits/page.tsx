@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { db, type Credit } from '@/lib/db';
-import { printCreditReprint } from '@/lib/print';
+import { db, type Credit, type SaleItem, getActiveCashSessionId } from '@/lib/db';
+import { printCreditReprint, printRefundDocument } from '@/lib/print';
+import { roundQty } from '@/lib/stock';
+import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
 import { X, CheckCircle, Clock, AlertCircle, ChevronDown, ChevronUp, ShoppingBag, Truck, Plus, Printer } from 'lucide-react';
@@ -106,6 +108,21 @@ export default function CreditsPage() {
   const [payModal, setPayModal] = useState<Credit | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payNote, setPayNote] = useState('');
+  const [payMethod, setPayMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
+  // Credit returns (v2.7 section 5): item-based, delete_sales-gated.
+  const [returnCredit, setReturnCredit] = useState<Credit | null>(null);
+  const [returnQtys, setReturnQtys] = useState<Record<string, number>>({});
+  const [returnReason, setReturnReason] = useState('');
+  const [returnMethod, setReturnMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
+  const [returnRestock, setReturnRestock] = useState(true);
+  const [returnDone, setReturnDone] = useState(false);
+  const [lastCreditRefund, setLastCreditRefund] = useState<null | { items: SaleItem[]; amount: number; overpaid: number; method: string; reason: string }>(null);
+  const allProducts = useLiveQuery(() => db.products.toArray());
+  const settingsRow = useLiveQuery(() => db.settings.toCollection().first());
+  const modules = settingsRow?.modules ?? DEFAULT_MODULES;
+  const canReturn = session?.role === 'admin' || (session?.permissions ?? []).includes('delete_sales');
+  const lineKeyOf = (item: SaleItem): string => item.lineKey ?? item.productId;
+  const methodLabel = (m: string) => m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'Card';
   const [addOpen, setAddOpen] = useState(false);
 
   const allCredits = useLiveQuery(() => db.credits.orderBy('createdAt').reverse().toArray());
@@ -123,15 +140,146 @@ export default function CreditsPage() {
     paidCount: activeList.filter(c => c.status === 'paid').length,
   }), [activeList]);
 
+  // v2.7 section 4.5: the settlement stores its method, and a
+  // CASH settlement writes a creditSettlement movement (sessionId
+  // captured at write time, outside the transaction). The two writes
+  // commit in ONE transaction — a payment row without the credit
+  // update (or vice versa) is impossible. KPay/card settlements move
+  // no drawer cash: no movement row. Errors alert generically and
+  // keep the modal open (M7 repair) — nothing is rethrown, so no
+  // unhandled rejection and no silent failure.
   const handlePayment = async () => {
     if (!payModal?.id) return;
     const amt = Math.min(parseFloat(payAmount) || 0, payModal.total - payModal.paidAmount);
     if (amt <= 0) return;
-    const newPaid = payModal.paidAmount + amt;
-    const newStatus: Credit['status'] = newPaid >= payModal.total ? 'paid' : 'partial';
-    await db.credits.update(payModal.id, { paidAmount: newPaid, status: newStatus });
-    await db.creditPayments.add({ creditId: payModal.id, amount: amt, note: payNote || undefined, createdAt: Date.now(), createdBy: session?.username ?? 'unknown' });
-    setPayModal(null); setPayAmount(''); setPayNote('');
+    let paymentFailed = false;
+    const sessionId = await getActiveCashSessionId();
+    await db.transaction('rw', db.credits, db.creditPayments, db.cashMovements, async () => {
+      const fresh = await db.credits.get(payModal.id!);
+      if (!fresh) throw new Error('CREDIT_GONE');
+      const capped = Math.min(amt, Math.max(0, fresh.total - fresh.paidAmount));
+      if (capped <= 0) throw new Error('ALREADY_PAID');
+      const newPaid = fresh.paidAmount + capped;
+      const newStatus: Credit['status'] = newPaid >= fresh.total ? 'paid' : 'partial';
+      await db.credits.update(fresh.id!, { paidAmount: newPaid, status: newStatus });
+      await db.creditPayments.add({ creditId: fresh.id!, amount: capped, method: payMethod, note: payNote || undefined, createdAt: Date.now(), createdBy: session?.username ?? 'unknown' });
+      if (payMethod === 'cash') {
+        await db.cashMovements.add({ sessionId, type: 'creditSettlement', creditId: fresh.id, amount: capped, method: payMethod, createdBy: session?.username ?? 'unknown', createdAt: Date.now() });
+      }
+    }).catch(e => {
+      if (e instanceof Error && (e.message === 'CREDIT_GONE' || e.message === 'ALREADY_PAID')) { alert('ဤကြွေး ပြောင်းလဲသွားပါပြီ — ပြန်ဖွင့်ပါ'); }
+      else { alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ'); }
+      paymentFailed = true;
+    });
+    if (paymentFailed) return;
+    setPayModal(null); setPayAmount(''); setPayNote(''); setPayMethod('cash');
+  };
+
+  const calcCreditRefund = (credit: Credit, qtys: Record<string, number>) => {
+    const creditSubtotal = credit.items.reduce((s, i) => s + ((i.price - i.discountAmount) * i.quantity), 0);
+    const ratio = creditSubtotal > 0 ? credit.total / creditSubtotal : 1;
+    const lines = credit.items.reduce((s, i) => s + ((i.price - i.discountAmount) * (qtys[lineKeyOf(i)] || 0)), 0);
+    return Math.round(lines * ratio);
+  };
+
+  const openCreditReturn = (credit: Credit) => {
+    setReturnCredit(credit);
+    setReturnQtys({});
+    setReturnReason('');
+    setReturnMethod('cash');
+    setReturnRestock(true);
+    setReturnDone(false);
+    setLastCreditRefund(null);
+  };
+
+  const updateCreditReturnQty = (credit: Credit, lineKey: string, qty: number) => {
+    const original = credit.items.find(i => lineKeyOf(i) === lineKey);
+    if (!original) return;
+    const remaining = Math.max(0, roundQty(original.quantity - ((credit.returnedItems ?? {})[lineKey] || 0)));
+    const product = allProducts?.find(p => p.id === (original.isBatch ? original.productId.replace('_batch', '') : original.productId));
+    const isServiceLine = original.productId.startsWith('svc_') || original.area != null || product?.isService === true;
+    const next = Math.min(remaining, Math.max(0, isServiceLine ? roundQty(qty) : (modules.units ? roundQty(qty) : Math.floor(qty))));
+    setReturnQtys(prev => ({ ...prev, [lineKey]: next }));
+  };
+
+  // v2.7 section 5.2: ONE transaction (credit + audit row + optional
+  // movement + restock). NO Sale row, ever. Customer rows are NOT
+  // touched (credit sales never earned points/totalSpent). Sync-delta
+  // bookkeeping runs AFTER commit.
+  const handleCreditReturn = async () => {
+    if (!returnCredit?.id) return;
+    const reason = returnReason.trim();
+    if (!reason) return alert('အကြောင်းရင်း ဖြည့်ပါ');
+    const cappedQtys: Record<string, number> = {};
+    returnCredit.items.forEach(i => {
+      const already = (returnCredit.returnedItems ?? {})[lineKeyOf(i)] || 0;
+      cappedQtys[lineKeyOf(i)] = Math.min(returnQtys[lineKeyOf(i)] || 0, Math.max(0, i.quantity - already));
+    });
+    const totalQty = Object.values(cappedQtys).reduce((s, q) => s + q, 0);
+    if (totalQty === 0) return alert('ပြန်ပေးသည့် ပစ္စည်း မရွေးရသေးပါ');
+    const sessionId = await getActiveCashSessionId();
+    const stockDeltas: Array<{ productId: string; delta: number; baseStock: number }> = [];
+    let appliedItems: SaleItem[] = [];
+    let appliedRefund = 0;
+    let appliedOverpaid = 0;
+    try {
+      await db.transaction('rw', db.credits, db.creditPayments, db.cashMovements, db.products, async () => {
+        const fresh = await db.credits.get(returnCredit.id!);
+        if (!fresh) throw new Error('CREDIT_GONE');
+        const freshReturned = fresh.returnedItems ?? {};
+        const freshCapped: Record<string, number> = {};
+        fresh.items.forEach(i => {
+          const already = freshReturned[lineKeyOf(i)] || 0;
+          freshCapped[lineKeyOf(i)] = Math.min(cappedQtys[lineKeyOf(i)] || 0, Math.max(0, i.quantity - already));
+        });
+        const freshQty = Object.values(freshCapped).reduce((s, q) => s + q, 0);
+        if (freshQty === 0) throw new Error('ALREADY_RETURNED');
+        const freshRefund = calcCreditRefund(fresh, freshCapped);
+        const freshItems = fresh.items
+          .filter(i => (freshCapped[lineKeyOf(i)] || 0) > 0)
+          .map(i => ({ ...i, quantity: freshCapped[lineKeyOf(i)] }));
+        const newTotal = Math.max(0, fresh.total - freshRefund);
+        const overpaid = Math.max(0, fresh.paidAmount - newTotal);
+        const newPaid = fresh.paidAmount - overpaid;
+        const newStatus: Credit['status'] = newPaid >= newTotal ? 'paid' : newPaid === 0 ? 'open' : 'partial';
+        const mergedReturnedItems: Record<string, number> = { ...freshReturned };
+        fresh.items.forEach(i => {
+          mergedReturnedItems[lineKeyOf(i)] = (freshReturned[lineKeyOf(i)] || 0) + (freshCapped[lineKeyOf(i)] || 0);
+        });
+        await db.credits.update(fresh.id!, { total: newTotal, paidAmount: newPaid, status: newStatus, returnedItems: mergedReturnedItems });
+        await db.creditPayments.add({ creditId: fresh.id!, amount: -freshRefund, method: returnMethod, note: reason, createdAt: Date.now(), createdBy: session?.username ?? 'unknown' });
+        if (overpaid > 0 && returnMethod === 'cash') {
+          await db.cashMovements.add({ sessionId, type: 'refund', creditId: fresh.id, amount: overpaid, method: returnMethod, reason, createdBy: session?.username ?? 'unknown', createdAt: Date.now() });
+        }
+        if (returnRestock) {
+          for (const item of freshItems) {
+            if (item.productId.startsWith('svc_') || item.productId === 'manual') continue;
+            if ((item.recipeSnapshot ?? []).length > 0) continue;
+            const realProductId = item.isBatch ? item.productId.replace('_batch', '') : item.productId;
+            const p = await db.products.get(realProductId);
+            if (!p || p.isService) continue;
+            const factor = item.isBatch
+              ? (item.batchSize ?? 1)
+              : (p.sellUnit && p.sellUnit !== p.unit && (p.basePerSellUnit ?? 0) > 0 ? p.basePerSellUnit! : 1);
+            await db.products.update(realProductId, { updatedAt: Date.now(), stock: roundQty(p.stock + item.quantity * factor) });
+            stockDeltas.push({ productId: realProductId, delta: item.quantity * factor, baseStock: p.stock });
+          }
+        }
+        appliedItems = freshItems;
+        appliedRefund = freshRefund;
+        appliedOverpaid = overpaid;
+      });
+    } catch (e) {
+      if (e instanceof Error && e.message === 'ALREADY_RETURNED') { alert('ဤပစ္စည်းများ ပြန်ပေးပြီးဖြစ်သည်'); return; }
+      if (e instanceof Error && e.message === 'CREDIT_GONE') { alert('ကြွေး မတွေ့ပါ'); return; }
+      alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+      return;
+    }
+    for (const d of stockDeltas) {
+      try { const m = await import('@/lib/sync'); await m.recordStockDelta(d.productId, d.delta, d.baseStock); } catch { /* absolute-value outbox entry already queued */ }
+    }
+    setLastCreditRefund({ items: appliedItems, amount: appliedRefund, overpaid: appliedOverpaid, method: returnMethod, reason });
+    setReturnDone(true);
   };
 
   return (
@@ -224,6 +372,13 @@ export default function CreditsPage() {
                       {isPurchase ? 'ငွေပေး' : 'ရမည်'}
                     </button>
                   )}
+                  {canReturn && (
+                    <button onClick={() => openCreditReturn(credit)}
+                      className="px-3 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest border"
+                      style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                      Return
+                    </button>
+                  )}
                   <button onClick={() => setExpandedId(isExpanded ? null : credit.id!)} className="p-2 rounded-xl hover:opacity-70">
                     {isExpanded ? <ChevronUp size={16} style={{ opacity: 0.4 }} /> : <ChevronDown size={16} style={{ opacity: 0.4 }} />}
                   </button>
@@ -245,12 +400,23 @@ export default function CreditsPage() {
                   {payments.length > 0 && (
                     <div>
                       <div className="text-[9px] font-black uppercase tracking-widest mb-2" style={{ opacity: 0.4 }}>ပေးချေမှု မှတ်တမ်း</div>
-                      {payments.map(p => (
-                        <div key={p.id} className="flex items-center justify-between bg-emerald-50 rounded-xl px-3 py-2 mb-1">
-                          <div><span className="text-xs font-black text-emerald-700">{p.amount.toLocaleString()} MMK</span>{p.note && <span className="text-[9px] opacity-50 ml-2">{p.note}</span>}</div>
-                          <div className="text-[9px] opacity-40 font-mono">{format(p.createdAt, 'dd/MM HH:mm')} · {p.createdBy}</div>
+                      {payments.map(p => {
+                        const isReturnRow = p.amount < 0;
+                        return (
+                        <div key={p.id} className={`flex items-center justify-between rounded-xl px-3 py-2 mb-1 ${isReturnRow ? 'bg-red-50' : 'bg-emerald-50'}`}>
+                          <div><span className={`text-xs font-black ${isReturnRow ? 'text-red-600' : 'text-emerald-700'}`}>{p.amount.toLocaleString()} MMK</span>{isReturnRow && <span className="text-[9px] font-black text-red-600 ml-2">Return adjustment{p.method ? ' · ' + methodLabel(p.method) : ''}</span>}{p.note && <span className="text-[9px] opacity-50 ml-2">{p.note}</span>}</div>
+                          <div className="flex items-center gap-2">
+                            <div className="text-[9px] opacity-40 font-mono">{format(p.createdAt, 'dd/MM HH:mm')} · {p.createdBy}</div>
+                            {isReturnRow && (
+                              <button onClick={() => printRefundDocument({ items: [], refundTotal: Math.abs(p.amount), totalLabel: 'ကြွေးလျှော့ချမှု', refundMethod: p.method || 'cash', reason: (p.note || 'Return adjustment') + ' — ကြွေးလျှော့ချခြင်း', customerName: credit.customerName, createdBy: p.createdBy, createdAt: p.createdAt, isReprint: true })}
+                                className="px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                                ပြေစာ
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   {!isPurchase && (
@@ -286,6 +452,17 @@ export default function CreditsPage() {
               </div>
             </div>
             <div>
+              <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပေးချေနည်း</label>
+              <div className="flex gap-2">
+                {(['cash', 'kpay', 'card'] as const).map(m => (
+                  <button key={m} onClick={() => setPayMethod(m)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                    style={payMethod === m ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                    {methodLabel(m)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
               <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပမာဏ (MMK)</label>
               <input type="number" value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="0" autoFocus
                 className="w-full rounded-xl py-4 px-4 font-mono font-black text-xl focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
@@ -303,6 +480,120 @@ export default function CreditsPage() {
                 {payModal.creditType === 'purchase' ? 'ငွေပေးမည်' : 'ငွေလက်ခံမည်'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Credit return modal (v2.7 section 5) */}
+      {returnCredit && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setReturnCredit(null)} />
+          <div className="relative w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 space-y-4 border max-h-[92vh] overflow-y-auto" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            <div className="flex justify-between items-center">
+              <h2 className="font-display italic text-xl" style={{ color: 'var(--ink)' }}>ကြွေးပြန်ပေးမည်</h2>
+              <button onClick={() => setReturnCredit(null)} className="p-1.5 rounded-full hover:opacity-70"><X size={20} style={{ color: 'var(--ink)' }} /></button>
+            </div>
+            {returnCredit.creditType === 'purchase' && (
+              <div className="text-[10px] font-bold opacity-60">ဝယ်ယူမှုကြွေး လျှော့ချခြင်းသာ — ပေးသွင်းငွေ ပြန်အမ်းခြင်း မဟုတ်။</div>
+            )}
+            {returnDone && lastCreditRefund ? (
+              <div className="text-center py-6">
+                <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto mb-4">
+                  <CheckCircle size={32} />
+                </div>
+                <div className="text-lg font-black">ပြန်ပေးခြင်း အောင်မြင်ပါသည်</div>
+                <div className="text-sm opacity-70">ကြွေးလျှော့ချမှု: {lastCreditRefund.amount.toLocaleString()} MMK{lastCreditRefund.overpaid > 0 ? ' · ပြန်အမ်းငွေ: ' + lastCreditRefund.overpaid.toLocaleString() + ' MMK' : ''}</div>
+                <button onClick={() => printRefundDocument({ items: lastCreditRefund.items, refundTotal: lastCreditRefund.overpaid > 0 ? lastCreditRefund.overpaid : lastCreditRefund.amount, totalLabel: lastCreditRefund.overpaid > 0 ? 'ပြန်အမ်းငွေ' : 'ကြွေးလျှော့ချမှု', refundMethod: lastCreditRefund.method, reason: lastCreditRefund.reason + (lastCreditRefund.overpaid > 0 ? '' : ' — ကြွေးလျှော့ချခြင်း'), customerName: returnCredit.customerName, createdBy: session?.username ?? 'unknown' })}
+                  className="mt-5 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest"
+                  style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                  ပြေစာ ထုတ်မည်
+                </button>
+                <button onClick={() => setReturnCredit(null)}
+                  className="mt-3 px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest border block mx-auto"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                  ပိတ်မည်
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {returnCredit.items.map(item => {
+                    const lineKey = lineKeyOf(item);
+                    const remaining = Math.max(0, roundQty(item.quantity - ((returnCredit.returnedItems ?? {})[lineKey] || 0)));
+                    const product = allProducts?.find(p => p.id === (item.isBatch ? item.productId.replace('_batch', '') : item.productId));
+                    const isDecimalLine = (!item.isBatch && !item.area && (item.productId.startsWith('svc_') || !!product?.isService)) || (modules.units && !item.isBatch && !item.area && !!product?.allowDecimal);
+                    const qty = returnQtys[lineKey] || 0;
+                    return (
+                      <div key={lineKey} className="flex items-center gap-2 p-3 rounded-xl border" style={{ borderColor: 'var(--line)' }}>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-black truncate">{item.name}</div>
+                          <div className="text-[10px] opacity-50">ကျန် {remaining} · {((item.price - item.discountAmount)).toLocaleString()} MMK</div>
+                        </div>
+                        <button onClick={() => updateCreditReturnQty(returnCredit, lineKey, qty - 1)} className="w-8 h-8 rounded-lg border font-black" style={{ borderColor: 'var(--line)' }}>−</button>
+                        {isDecimalLine ? (
+                          <input type="number" step="0.1" value={qty || ''} onChange={e => updateCreditReturnQty(returnCredit, lineKey, parseFloat(e.target.value) || 0)}
+                            className="w-16 text-center py-1.5 rounded-lg border text-sm font-black" style={{ borderColor: 'var(--line)', background: 'var(--bg)', color: 'var(--ink)' }} />
+                        ) : (
+                          <span className="w-10 text-center font-mono font-black">{qty}</span>
+                        )}
+                        <button onClick={() => updateCreditReturnQty(returnCredit, lineKey, qty + 1)} className="w-8 h-8 rounded-lg border font-black" style={{ borderColor: 'var(--line)' }}>+</button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between text-sm font-black border-t pt-3" style={{ borderColor: 'var(--line)' }}>
+                  <span>လျှော့ချမည့် ပမာဏ</span>
+                  <span className="font-mono text-red-500">{calcCreditRefund(returnCredit, returnQtys).toLocaleString()} MMK</span>
+                </div>
+                <div>
+                  <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>ပြန်အမ်းနည်း</label>
+                  <div className="flex gap-2">
+                    {(['cash', 'kpay', 'card'] as const).map(m => (
+                      <button key={m} onClick={() => setReturnMethod(m)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                        style={returnMethod === m ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                        {methodLabel(m)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[9px] font-black uppercase tracking-widest mb-1 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>အကြောင်းရင်း (မဖြစ်မနေ)</label>
+                  <div className="flex gap-2 mb-2">
+                    {['ပစ္စည်းချို့ယွင်း', 'ဆိုဒ်မကိုက်', 'အခြား'].map(chip => (
+                      <button key={chip} onClick={() => setReturnReason(chip)} className="flex-1 py-2 rounded-lg text-xs font-black border"
+                        style={returnReason === chip ? { background: 'var(--gold)', color: 'var(--ink)', borderColor: 'var(--gold)' } : { borderColor: 'var(--line)', color: 'var(--ink2)' }}>
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                  <input value={returnReason} onChange={e => setReturnReason(e.target.value)} placeholder="အကြောင်းရင်း ရေးပါ"
+                    className="w-full rounded-xl py-3 px-4 text-sm focus:outline-none" style={{ background: 'var(--card2)', color: 'var(--ink)', border: '1px solid var(--line)' }} />
+                </div>
+                {returnCredit.items.every(i => i.productId.startsWith('svc_') || (i.recipeSnapshot ?? []).length > 0 || allProducts?.find(p => p.id === (i.isBatch ? i.productId.replace('_batch', '') : i.productId))?.isService === true) ? (
+                  <div className="p-3 rounded-xl border text-[10px] font-bold opacity-70" style={{ borderColor: 'var(--line)' }}>
+                    ဤကြွေးတွင် ဝန်ဆောင်မှုများ/ချက်ပြုတ်ပစ္စည်းများသာ ပါဝင်သောကြောင့် Stock ပြန်တိုးခြင်း မရှိပါ။
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between p-3 rounded-xl border" style={{ borderColor: 'var(--line)' }}>
+                    <div>
+                      <div className="text-xs font-black">Stock ပြန်တိုးမည်</div>
+                      <div className="text-[10px] opacity-60">ပြန်အမ်းသော ပစ္စည်းများကို Stock ထဲသို့ ပြန်ထည့်ပါမည်</div>
+                    </div>
+                    <button onClick={() => setReturnRestock(!returnRestock)} className="w-12 h-6 rounded-full relative transition-colors" style={{ background: returnRestock ? 'var(--gold)' : 'var(--line)' }}>
+                      <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all" style={{ left: returnRestock ? '26px' : '2px' }} />
+                    </button>
+                  </div>
+                )}
+                <div className="flex gap-3">
+                  <button onClick={() => setReturnCredit(null)} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border" style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
+                  <button onClick={handleCreditReturn} disabled={!canReturn}
+                    className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-40"
+                    style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
+                    ပြန်ပေးမည်
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

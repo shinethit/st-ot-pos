@@ -87,13 +87,21 @@ function PhotoCapture({ value, onChange }: { value?: string; onChange: (v: strin
 }
 
 // ── Stock Adjustment Modal ───────────────────────────────────
-function AdjustModal({ product, onClose, unitsOn }: { product: Product; onClose: () => void; unitsOn?: boolean }) {
+function AdjustModal({ product, onClose, unitsOn, createdBy }: { product: Product; onClose: () => void; unitsOn?: boolean; createdBy: string }) {
   const [mode, setMode] = useState<'add' | 'remove'>('remove');
   const [qty, setQty] = useState('');
   const [adjFactor, setAdjFactor] = useState(1);
+  const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
-  const REASONS = ['ပျက်စီး/သက်တမ်းကုန်', 'ဆုံးရှုံး/ပျောက်ဆုံး', 'ကိုယ်တိုင်သုံး', 'မှတ်တမ်းပြင်ဆင်', 'အခြား'];
+  // v2.7 design section 9.3: the conflated chip is split — the
+  // reason code is stored verbatim on the StockLog row.
+  const REASONS = ['ပျက်စီး', 'သက်တမ်းကုန်', 'ဆုံးရှုံး/ပျောက်ဆုံး', 'ကိုယ်တိုင်သုံး', 'မှတ်တမ်းပြင်ဆင်', 'အခြား'];
 
+  // v2.7 section 9.2: stock change + StockLog row commit in ONE
+  // transaction, from a FRESH read (no stale-prop base). Reason is
+  // REQUIRED for removals. Over-removal is REFUSED, never clamped.
+  // NO expense row is written (Cash untouched). Sync-delta
+  // bookkeeping runs AFTER commit.
   const handleSubmit = async () => {
     // Entry in any level (§4.4): the entered qty is multiplied by the
     // chosen level's factor; stored stock stays in base units. Units
@@ -101,10 +109,40 @@ function AdjustModal({ product, onClose, unitsOn }: { product: Product; onClose:
     const entered = unitsOn ? roundQty(parseFloat(qty)) || 0 : parseInt(qty) || 0;
     const n = unitsOn ? roundQty(entered * adjFactor) : entered;
     if (n <= 0) return;
+    if (mode === 'remove' && !reason.trim()) { alert('အကြောင်းရင်း ဖြည့်ပါ'); return; }
     const delta = mode === 'add' ? n : -n;
-    const newStock = Math.max(0, roundQty(product.stock + delta));
-    await db.products.update(product.id!, { updatedAt: Date.now(), stock: newStock });
-    try { const m = await import('@/lib/sync'); await m.recordStockDelta(product.id!, delta, product.stock); } catch { /* absolute-value outbox entry already queued */ }
+    let appliedBase = product.stock;
+    let refusedStock: number | null = null;
+    try {
+      await db.transaction('rw', db.products, db.stockLogs, async () => {
+        const fresh = await db.products.get(product.id!);
+        if (!fresh) throw new Error('PRODUCT_GONE');
+        const newStock = roundQty(fresh.stock + delta);
+        if (newStock < 0) { refusedStock = fresh.stock; throw new Error('OVER_REMOVE'); }
+        appliedBase = fresh.stock;
+        await db.products.update(product.id!, { updatedAt: Date.now(), stock: newStock });
+        await db.stockLogs.add({
+          productId: product.id!,
+          productName: fresh.name,
+          oldStock: fresh.stock,
+          newStock,
+          delta,
+          reason: mode === 'add' ? (reason.trim() || 'မှတ်တမ်းပြင်ဆင်') : reason.trim(),
+          note: note.trim() || undefined,
+          costAtWriteOff: fresh.cost ?? 0,
+          value: delta < 0 ? Math.abs(delta) * (fresh.cost ?? 0) : 0,
+          unit: fresh.unit,
+          createdBy,
+          createdAt: Date.now(),
+        });
+      });
+    } catch (e) {
+      if (e instanceof Error && e.message === 'OVER_REMOVE') { alert('လက်ကျန်ထက် များနေပါသည် (လက်ကျန် ' + formatQty(refusedStock ?? 0) + ')'); return; }
+      if (e instanceof Error && e.message === 'PRODUCT_GONE') { alert('ပစ္စည်း မတွေ့ပါ'); return; }
+      alert('သိမ်းဆည်းမှု မအောင်မြင်ပါ — ထပ်ကြိုးစားပါ');
+      return;
+    }
+    try { const m = await import('@/lib/sync'); await m.recordStockDelta(product.id!, delta, appliedBase); } catch { /* absolute-value outbox entry already queued */ }
     onClose();
   };
 
@@ -172,11 +210,17 @@ function AdjustModal({ product, onClose, unitsOn }: { product: Product; onClose:
               className="w-full rounded-xl p-2.5 text-sm focus:outline-none"
               style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
           </div>
+          <div>
+            <label className="text-[9px] uppercase font-black tracking-widest mb-1.5 block" style={{ color: 'var(--gold)', opacity: 0.8 }}>မှတ်ချက် (ရွေးချယ်နိုင်)</label>
+            <input value={note} onChange={e => setNote(e.target.value)} placeholder="မှတ်ချက် ရေးနိုင်သည်"
+              className="w-full rounded-xl p-2.5 text-sm focus:outline-none"
+              style={{ background: 'var(--card2)', border: '1px solid var(--line)', color: 'var(--ink)' }} />
+          </div>
         </div>
         <div className="flex gap-3 mt-5">
           <button onClick={onClose} className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs border"
             style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>
-          <button onClick={handleSubmit} disabled={!qty || parseFloat(qty) <= 0}
+          <button onClick={handleSubmit} disabled={!qty || parseFloat(qty) <= 0 || (mode === 'remove' && !reason.trim())}
             className="flex-1 py-3 rounded-xl font-black uppercase tracking-widest text-xs disabled:opacity-30"
             style={{ background: mode === 'remove' ? '#ef4444' : 'var(--gold)', color: mode === 'remove' ? '#fff' : 'var(--ink)' }}>
             {mode === 'remove' ? 'နုတ်မည်' : 'ထည့်မည်'}
@@ -250,6 +294,7 @@ export default function InventoryPage() {
   const [fEntryFactor, setFEntryFactor] = useState(1);
 
   const allProducts = useLiveQuery(() => db.products.toArray());
+  const stockLogs = useLiveQuery(() => db.stockLogs.orderBy('createdAt').reverse().limit(50).toArray());
   const settings = useLiveQuery(() => db.settings.toCollection().first());
   const globalMarkup = settings?.globalMarkupPct ?? 30;
 
@@ -463,7 +508,33 @@ export default function InventoryPage() {
       updatedAt: Date.now(),
     };
     let savedId: string | undefined;
-    if (editingProduct?.id) { await db.products.update(editingProduct.id, data); savedId = editingProduct.id; }
+    if (editingProduct?.id) {
+      // v2.7 section 9.2: an edit-form stock SET writes a StockLog
+      // row in the same transaction (fresh base, absolute set). A
+      // new product has no before-stock, so creation logs nothing.
+      await db.transaction('rw', db.products, db.stockLogs, async () => {
+        const fresh = await db.products.get(editingProduct.id!);
+        await db.products.update(editingProduct.id!, data);
+        const afterStock = enteredStockBase || 0;
+        if (fresh && roundQty(fresh.stock) !== roundQty(afterStock)) {
+          await db.stockLogs.add({
+            productId: editingProduct.id!,
+            productName: fresh.name,
+            oldStock: fresh.stock,
+            newStock: afterStock,
+            delta: roundQty(afterStock - fresh.stock),
+            reason: 'မှတ်တမ်းပြင်ဆင်',
+            note: 'ပစ္စည်းပြင်ဆင်မှု',
+            costAtWriteOff: fresh.cost ?? 0,
+            value: afterStock < fresh.stock ? Math.abs(roundQty(afterStock - fresh.stock)) * (fresh.cost ?? 0) : 0,
+            unit: fresh.unit,
+            createdBy: session?.username ?? 'unknown',
+            createdAt: Date.now(),
+          });
+        }
+      });
+      savedId = editingProduct.id;
+    }
     else savedId = await db.products.add(data);
     if (fImage && !fImageUrl && savedId) {
       try { const m = await import('@/lib/cloudinary'); const row = await db.products.get(savedId); if (row?.uid && row.imageBase64) await m.schedulePhotoUpload('products', row.uid, row.imageBase64); } catch { /* pending marker stays; the migration job retries */ }
@@ -535,6 +606,47 @@ export default function InventoryPage() {
           style={{ background: 'var(--card)', border: '1px solid var(--line)', color: 'var(--ink)' }}
           value={search} onChange={e => setSearch(e.target.value)} />
       </div>
+
+      {/* Stock change history (v2.7 section 9.4): append-only log,
+          newest first, filtered by the search box. No edit/delete. */}
+      {(stockLogs || []).length > 0 && (
+        <div className="rounded-3xl border overflow-hidden shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+          <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', background: 'var(--card2)' }}>
+            <span className="text-[9px] font-black uppercase tracking-widest" style={{ color: 'var(--gold)', opacity: 0.7 }}>Stock ပြောင်းလဲမှု မှတ်တမ်း</span>
+          </div>
+          {(stockLogs || []).filter(l => {
+            if (!search) return true;
+            const s = search.toLowerCase();
+            return l.productName.toLowerCase().includes(s) || (l.reason || '').toLowerCase().includes(s);
+          }).slice(0, 20).map(l => {
+            const product = (allProducts || []).find(p => p.id === l.productId);
+            const logUnit = l.unit ?? product?.unit ?? '';
+            const absChange = Math.abs(l.delta);
+            const changeText = modules.units && product?.unitLevels && product.unitLevels.length > 1
+              ? formatLevels(absChange, product.unitLevels, logUnit, false)
+              : formatQty(absChange) + ' ' + logUnit;
+            return (
+              <div key={l.id} className="flex items-center justify-between px-4 py-3 border-b last:border-b-0 gap-3" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate" style={{ color: 'var(--ink)' }}>{l.productName}</div>
+                  <div className="text-[10px] font-mono truncate" style={{ color: 'var(--ink-light)' }}>
+                    {format(new Date(l.createdAt), 'dd/MM HH:mm')} · {l.createdBy} · {l.reason}{l.note ? ' · ' + l.note : ''}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className={`font-mono font-black text-sm ${l.delta < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                    {l.delta < 0 ? '−' : '+'}{changeText}
+                  </div>
+                  <div className="text-[10px] font-mono" style={{ color: 'var(--ink-light)' }}>{formatQty(l.oldStock)} → {formatQty(l.newStock)} {logUnit}</div>
+                  {l.delta < 0 && l.value > 0 && (
+                    <div className="text-[10px] font-mono" style={{ color: 'var(--ink-light)' }}>တန်ဖိုး: {l.value.toLocaleString()} MMK</div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Table */}
       <div className="rounded-3xl border overflow-hidden shadow-sm" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
@@ -1024,7 +1136,7 @@ export default function InventoryPage() {
       )}
 
       {/* Stock Adjustment Modal */}
-      {adjustProduct && <AdjustModal product={adjustProduct} unitsOn={modules.units} onClose={() => setAdjustProduct(null)} />}
+      {adjustProduct && <AdjustModal product={adjustProduct} unitsOn={modules.units} createdBy={session?.username ?? 'unknown'} onClose={() => setAdjustProduct(null)} />}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { db, type CashSession } from '@/lib/db';
+import { db, type CashSession, type CashMovement } from '@/lib/db';
 import { printCashReport } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format, startOfDay, endOfDay } from 'date-fns';
@@ -16,7 +16,9 @@ export default function CashPage() {
   const sales = useLiveQuery(() => db.sales.toArray());
   const expenses = useLiveQuery(() => db.expenses.toArray());
   const credits = useLiveQuery(() => db.credits.toArray());
-
+  const cashMovements = useLiveQuery(() => db.cashMovements.orderBy('createdAt').reverse().toArray());
+  const movementLabel = (m: CashMovement) => m.type === 'refund' ? 'ပြန်အမ်းငွေ' : m.type === 'creditSettlement' ? 'ကြွေးပေးသွင်း' : m.type === 'cashIn' ? 'ငွေဝင်' : 'ငွေထွက်';
+  const methodLabel = (m: string) => m === 'cash' ? 'ငွေသား' : m === 'kpay' ? 'KPay' : 'Card';
   const [openingCash, setOpeningCash] = useState('');
   const [closingCash, setClosingCash] = useState('');
   const [notes, setNotes] = useState('');
@@ -38,9 +40,20 @@ export default function CashPage() {
     const totalSales = daySales.reduce((s, x) => s + x.total, 0);
     const dayExpenses = (expenses || []).filter(e => e.createdAt >= from && e.createdAt <= to)
       .reduce((s, e) => s + e.amount, 0);
-    const expectedCash = activeSession.openingCash + cashSales - dayExpenses;
-    return { cashSales, kpaySales, cardSales, creditsTotal, totalSales, dayExpenses, expectedCash, count: daySales.length };
-  }, [activeSession, sales, expenses, credits]);
+    // v2.7 design section 4.2 (as amended by the C1 decision,
+    // user 2026-12-06): movements use the sessionId capture ONLY —
+    // never the createdAt window. Old sessions have no movements,
+    // so output is identical for them. movementOut counts CASH
+    // movements only: a KPay/card refund is not drawer money and
+    // must not reduce expectedCash. movementIn is UNCHANGED: its
+    // only writers are cash-gated credit settlements (no cashIn
+    // writers exist), so no non-cash gap exists on that side.
+    const movements = (cashMovements || []).filter(m => m.sessionId === activeSession.id);
+    const movementIn = movements.filter(m => m.type === 'cashIn' || m.type === 'creditSettlement').reduce((s, m) => s + m.amount, 0);
+    const movementOut = movements.filter(m => (m.type === 'refund' || m.type === 'cashOut') && m.method === 'cash').reduce((s, m) => s + m.amount, 0);
+    const expectedCash = activeSession.openingCash + cashSales - dayExpenses + movementIn - movementOut;
+    return { cashSales, kpaySales, cardSales, creditsTotal, totalSales, dayExpenses, expectedCash, movementIn, movementOut, count: daySales.length };
+  }, [activeSession, sales, expenses, credits, cashMovements]);
 
   const openSession = async () => {
     if (!openingCash) return;
@@ -100,6 +113,8 @@ export default function CashPage() {
                 { label: 'Card ရောင်း', value: sessionStats.cardSales, color: 'var(--ink)' },
                 { label: 'အကြွေးရောင်း', value: sessionStats.creditsTotal, color: '#f59e0b' },
                 { label: 'ကုန်ကျစရိတ်', value: sessionStats.dayExpenses, color: '#ef4444' },
+                { label: 'ငွေဝင် (Movement)', value: sessionStats.movementIn, color: '#059669' },
+                { label: 'ငွေထွက် (Movement)', value: sessionStats.movementOut, color: '#ef4444' },
                 { label: 'ရှိသင့်သော Cash', value: sessionStats.expectedCash, color: 'var(--gold)', bold: true },
                 { label: 'ရောင်းကြိမ်', value: sessionStats.count, color: 'var(--ink)', unit: 'ကြိမ်' },
               ].map(s => (
@@ -137,6 +152,45 @@ export default function CashPage() {
             style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
             Session ဖွင့်မည်
           </button>
+        </div>
+      )}
+
+      {/* Session movements (v2.7 section 4.2) + unassigned (section 4.3) */}
+      {activeSession && (cashMovements || []).filter(m => m.sessionId === activeSession.id).length > 0 && (
+        <div>
+          <h2 className="font-display italic text-xl mb-3" style={{ color: 'var(--ink)' }}>Session ငွေလှုပ်ရှားမှုများ</h2>
+          <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            {(cashMovements || []).filter(m => m.sessionId === activeSession.id).map(m => (
+              <div key={m.id} className="flex items-center justify-between px-4 py-3 border-b last:border-b-0" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{movementLabel(m)} · {methodLabel(m.method)}</div>
+                  <div className="text-[10px] font-mono truncate" style={{ color: 'var(--ink-light)' }}>{format(new Date(m.createdAt), 'dd/MM HH:mm')} · {m.createdBy}{m.reason ? ' · ' + m.reason : ''}</div>
+                </div>
+                <div className={`font-mono font-black text-sm shrink-0 ${m.type === 'refund' || m.type === 'cashOut' ? 'text-red-500' : 'text-emerald-600'}`}>
+                  {m.type === 'refund' || m.type === 'cashOut' ? '-' : '+'}{fmt(m.amount)} Ks
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {(cashMovements || []).filter(m => m.sessionId === undefined).length > 0 && (
+        <div>
+          <h2 className="font-display italic text-xl mb-3" style={{ color: 'var(--ink)' }}>Session မပါသော ငွေလှုပ်ရှားမှုများ</h2>
+          <p className="text-[10px] font-bold opacity-50 mb-2">မည်သည့် Session ၏ expectedCash တွင်မှ မပါဝင်ပါ။ နောက်ဖွင့်သော Session ကလည်း မယူပါ။</p>
+          <div className="rounded-2xl border overflow-hidden" style={{ background: 'var(--card)', borderColor: 'var(--line)' }}>
+            {(cashMovements || []).filter(m => m.sessionId === undefined).map(m => (
+              <div key={m.id} className="flex items-center justify-between px-4 py-3 border-b last:border-b-0" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold" style={{ color: 'var(--ink)' }}>{movementLabel(m)} · {methodLabel(m.method)}</div>
+                  <div className="text-[10px] font-mono truncate" style={{ color: 'var(--ink-light)' }}>{format(new Date(m.createdAt), 'dd/MM HH:mm')} · {m.createdBy}{m.reason ? ' · ' + m.reason : ''}</div>
+                </div>
+                <div className={`font-mono font-black text-sm shrink-0 ${m.type === 'refund' || m.type === 'cashOut' ? 'text-red-500' : 'text-emerald-600'}`}>
+                  {m.type === 'refund' || m.type === 'cashOut' ? '-' : '+'}{fmt(m.amount)} Ks
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

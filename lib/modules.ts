@@ -8,8 +8,11 @@
 // merge, which would see the all-OFF defaults and re-run every boot,
 // overwriting manual toggles. If the raw row already carries a
 // 'modules' field, detection merges in any keys added by a
-// later version (fees/courses in v2.4) without touching the
-// existing toggles, and skips only when every key is present. On any failure it returns false so boot proceeds
+// later version (fees/courses in v2.4, loyalty in v2.7) without
+// touching the existing toggles, and skips only when every key is
+// present. Loyalty differs from fees/courses: a missing loyalty key
+// is filled by RUNNING the loyalty probes, never by writing false
+// unconditionally (that would auto-OFF points-using shops). On any failure it returns false so boot proceeds
 // Core-only, and the next launch retries.
 import { db, saveSettings, type ShopModules } from './db';
 
@@ -21,6 +24,7 @@ export const DEFAULT_MODULES: ShopModules = {
   expiry: false,
   fees: false,
   courses: false,
+  loyalty: false,
 };
 
 // Minimal shape shared by sale and credit items for detection.
@@ -85,15 +89,29 @@ async function detectExpiry(): Promise<boolean> {
   return !!p;
 }
 
+// Loyalty probes (v2.7 design section 2.2): existence probes
+// only, read-only. Auto-ON iff ANY probe fires. P3 reads the RAW
+// settings row field, never the getSettings() merge default.
+export async function detectLoyalty(): Promise<boolean> {
+  const c = await db.customers.filter(c => (c.points || 0) > 0).first();
+  if (c) return true;
+  const s = await db.sales.filter(s => (s.pointsEarned || 0) > 0 || (s.pointsRedeemed || 0) > 0).first();
+  if (s) return true;
+  const raw = await db.settings.toCollection().first();
+  const rate = (raw as unknown as { pointsPerAmount?: number } | undefined)?.pointsPerAmount;
+  return rate !== undefined && rate !== 1000;
+}
+
 export async function detectModules(): Promise<ShopModules> {
-  const [service, units, recipe, tables, expiry] = await Promise.all([
+  const [service, units, recipe, tables, expiry, loyalty] = await Promise.all([
     detectService(),
     detectUnits(),
     detectRecipe(),
     detectTables(),
     detectExpiry(),
+    detectLoyalty(),
   ]);
-  return { service, units, recipe, tables, expiry, fees: false, courses: false };
+  return { service, units, recipe, tables, expiry, fees: false, courses: false, loyalty };
 }
 
 // Module-level promise guard: StrictMode double-invokes the boot
@@ -105,15 +123,20 @@ export function ensureModulesInitialized(): Promise<boolean> {
   initPromise = (async () => {
     try {
       const raw = await db.settings.toCollection().first();
-      if (raw && raw.modules && raw.modules.service !== undefined && raw.modules.units !== undefined && raw.modules.recipe !== undefined && raw.modules.tables !== undefined && raw.modules.expiry !== undefined && raw.modules.fees !== undefined && raw.modules.courses !== undefined) return true;
+      if (raw && raw.modules && raw.modules.service !== undefined && raw.modules.units !== undefined && raw.modules.recipe !== undefined && raw.modules.tables !== undefined && raw.modules.expiry !== undefined && raw.modules.fees !== undefined && raw.modules.courses !== undefined && raw.modules.loyalty !== undefined) return true;
       if (raw && raw.modules) {
-        // v2.3 row: keep every existing toggle exactly as the owner
-        // set it; add only the two new keys, OFF. Each key keeps its
-        // own stored value when present (never overwritten with OFF).
+        // v2.3/v2.4/v2.5 row: keep every existing toggle exactly as
+        // the owner set it; add only missing keys. fees/courses keep
+        // the v2.4 rule (OFF when absent — no probe could exist).
+        // loyalty is DIFFERENT (v2.7 design section 2.3 state b):
+        // when absent, run ONLY the loyalty probes and merge the
+        // result, touching no existing key. Writing false here
+        // unconditionally would auto-OFF every points-using shop.
         const modules: ShopModules = {
           ...raw.modules,
           fees: raw.modules.fees ?? false,
           courses: raw.modules.courses ?? false,
+          loyalty: raw.modules.loyalty ?? (await detectLoyalty()),
         };
         await saveSettings({ modules });
         return true;
