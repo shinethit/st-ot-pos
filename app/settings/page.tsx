@@ -182,6 +182,16 @@ export default function SettingsPage() {
   const isAdmin = session?.role === 'admin';
   const [customPerms, setCustomPerms] = React.useState<PermKey[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  // v2.10: last-persisted snapshot of the settings row. Null until
+  // the row loads, so the Save button starts dimmed. Refreshed
+  // after every successful save of this row (load, auto-save,
+  // manual save); a failed save refreshes nothing.
+  const [savedSettings, setSavedSettings] = useState<AppSettings | null>(null);
+  // v2.10: dirty by deep comparison over the whole object handleSave
+  // persists. Both sides derive from the same getSettings() object
+  // through spreads, so key order is stable and a reverted field
+  // restores equality (the migrate-db.ts JSON.stringify idiom).
+  const isSettingsDirty = savedSettings !== null && JSON.stringify(settings) !== JSON.stringify(savedSettings);
   const [saveToast, setSaveToast] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -325,7 +335,8 @@ export default function SettingsPage() {
     setCheckingVersion(false);
   };
 
-  useEffect(() => { getSettings().then(setSettings); }, []);
+  // v2.10: snapshot the loaded row; the Save button dims until the form differs from it.
+  useEffect(() => { getSettings().then(s => { setSettings(s); setSavedSettings(s); }); }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -366,6 +377,8 @@ export default function SettingsPage() {
     saveTimer.current = setTimeout(async () => {
       setIsSaving(true);
       await saveSettings(next);
+      // v2.10: the auto-save persisted this state; refresh the snapshot.
+      setSavedSettings(next);
       setIsSaving(false);
       setSaveToast(true);
       setTimeout(() => setSaveToast(false), 2000);
@@ -375,6 +388,8 @@ export default function SettingsPage() {
   const handleSave = async () => {
     setIsSaving(true);
     await saveSettings(settings);
+    // v2.10: the manual save persisted this state; refresh the snapshot so the button dims again.
+    setSavedSettings(settings);
     setIsSaving(false);
     setSaveToast(true);
     setTimeout(() => setSaveToast(false), 2000);
@@ -470,7 +485,7 @@ export default function SettingsPage() {
           <h1 className="font-display italic text-3xl md:text-4xl mb-1 text-[#2C2420]">Settings</h1>
           <p className="opacity-40 text-[9px] font-black uppercase tracking-widest text-[#8B6B4F]">System Settings</p>
         </div>
-        <button onClick={handleSave} disabled={isSaving}
+        <button onClick={handleSave} disabled={isSaving || !isSettingsDirty}
           className="flex items-center gap-2 px-4 py-2.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl text-xs font-black uppercase tracking-widest hover:bg-[#8B6B4F] transition-colors disabled:opacity-40">
           {isSaving ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
           သိမ်းမည်
