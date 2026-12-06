@@ -5,6 +5,7 @@ import {
   db, type User, type AppSettings, type DiningTable, type ShopModules,
   getSettings, saveSettings, DEFAULT_SETTINGS,
 } from '@/lib/db';
+import { buildSampleReceiptDoc, openDialogPrint, printSupportsUsb, printSupportsBluetooth, getPairedPrinterName, pairPrinter, unpairPrinter, printTestPage } from '@/lib/print';
 import { downscaleDataUrl, photoSrc, schedulePhotoUploadForSettings, startPhotoMigrationIfNeeded } from '@/lib/cloudinary';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -63,6 +64,12 @@ const PAPER_SIZES = [
   { value: '80mm', label: '80mm', desc: 'Thermal မှ အဆင်ပြေ' },
   { value: '58mm', label: '58mm', desc: 'Thermal သေး' },
   { value: 'a5',   label: 'A5',   desc: 'ပုံမှန် စာရွက်' },
+] as const;
+
+const REPORT_SIZES = [
+  { value: 'a4',   label: 'A4',   desc: 'အစီရင်ခံစာ စာရွက်' },
+  { value: 'a5',   label: 'A5',   desc: 'စာရွက် တစ်ဝက်' },
+  { value: '80mm', label: '80mm', desc: 'Thermal ပြေစာ' },
 ] as const;
 
 function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
@@ -190,6 +197,22 @@ export default function SettingsPage() {
   const [versionMsg, setVersionMsg] = useState<string | null>(null);
   const [versionError, setVersionError] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pairedPrinterName, setPairedPrinterName] = useState<string | null>(null);
+  const [pairedKitchenName, setPairedKitchenName] = useState<string | null>(null);
+  const [usbSupported, setUsbSupported] = useState(false);
+  const [btSupported, setBtSupported] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testMsg, setTestMsg] = useState<string | null>(null);
+
+  // Printer pairing is per-device only (localStorage, v2.6): it must
+  // never sync to other devices. Feature detection runs on mount; no
+  // permission prompt is requested until the user taps Pair or Test.
+  useEffect(() => {
+    setUsbSupported(printSupportsUsb());
+    setBtSupported(printSupportsBluetooth());
+    setPairedPrinterName(getPairedPrinterName());
+    setPairedKitchenName(getPairedPrinterName('kitchen'));
+  }, []);
 
   const users = useLiveQuery(() => db.users.toArray());
 
@@ -371,38 +394,35 @@ export default function SettingsPage() {
     setEditingUser(null);
   };
 
-  const previewReceipt = () => {
-    const widths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-    const w = widths[settings.paperSize];
-    const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-    const html = `<!DOCTYPE html><html><head><title>ပြေစာ Preview</title>
-<style>@page{size:${w} auto;margin:4mm}*{box-sizing:border-box}
-body{font-family:'Courier New',monospace;font-size:${fontSize};width:${w};margin:0 auto;padding:6px;background:#fff}
-.c{text-align:center}.b{font-weight:bold}.line{border-top:1px dashed #000;margin:5px 0}
-.row{display:flex;justify-content:space-between}
-img.logo{max-width:70%;max-height:55px;object-fit:contain;display:block;margin:0 auto 4px}
-</style></head><body>
-${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
-<div class="c b">${settings.shopName}</div>
-${settings.shopAddress ? `<div class="c">${settings.shopAddress}</div>` : ''}
-${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
-<div class="line"></div>
-<div class="row"><span>ရက်စွဲ:</span><span>${new Date().toLocaleString('my-MM')}</span></div>
-<div class="row"><span>ရောင်းသူ:</span><span>${session?.username || 'unknown'}</span></div>
-<div class="line"></div>
-<div class="row"><span>Sample Product × 2</span><span>4,000</span></div>
-<div class="row"><span>Another Item × 1</span><span>1,500</span></div>
-<div class="line"></div>
-<div class="row b"><span>ကျသင့်ငွေ</span><span>5,500 MMK</span></div>
-<div class="row"><span>ငွေပေး</span><span>ငွေသား</span></div>
-<div class="line"></div>
-<div class="c">${settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်'}</div>
-</body></html>`;
-    const win = window.open('', '_blank', 'width=420,height=620');
-    if (!win) return;
-    win.document.write(html);
-    win.document.close();
-    if (settings.showPrintPreview) setTimeout(() => win.print(), 400);
+  // Sample preview stays dialog-only (a preview must be viewable),
+  // through the shared pipeline; a blocked popup shows the D2 message.
+  const previewReceipt = async () => {
+    const opened = await openDialogPrint(buildSampleReceiptDoc(settings, session?.username ?? 'unknown'));
+    if (!opened) alert('Popup ပိတ်ထားပါသည်။ Browser ၏ popup ခွင့်ပြုချက်ကို ဖွင့်ပြီး ထပ်ကြိုးစားပါ။');
+  };
+
+  const handlePairPrinter = async (destination: 'main' | 'kitchen') => {
+    const name = await pairPrinter(settings.printConnection, destination);
+    if (destination === 'kitchen') setPairedKitchenName(name);
+    else setPairedPrinterName(name);
+    if (!name) alert('ပရင်တာ ချိတ်ဆက်မှု မအောင်မြင်ပါ။ ပရင်တာ ဖွင့်ထားပြီး ထပ်ကြိုးစားပါ။');
+  };
+
+  const handleUnpairPrinter = (destination: 'main' | 'kitchen') => {
+    unpairPrinter(destination);
+    if (destination === 'kitchen') setPairedKitchenName(null);
+    else setPairedPrinterName(null);
+  };
+
+  const handleTestPrint = async () => {
+    setTestBusy(true);
+    setTestMsg(null);
+    try {
+      const ok = await printTestPage();
+      setTestMsg(ok ? 'Test Print ပို့ပြီးပါပြီ။' : 'Test Print မပို့နိုင်ပါ။ ပရင်တာ Pair လုပ်ထားခြင်း ရှိ/မရှိနှင့် Popup ခွင့်ပြုချက် စစ်ဆေးပါ။');
+    } finally {
+      setTestBusy(false);
+    }
   };
 
   return (
@@ -539,16 +559,158 @@ ${settings.shopPhone ? `<div class="c">Ph: ${settings.shopPhone}</div>` : ''}
             onChange={e => handleChange({ receiptFooter: e.target.value })} placeholder="ကျေးဇူးတင်ပါသည်" />
         </Field>
 
+        <Field label="ပြေစာ ခေါင်းစီး စာကြောင်း (ရွေးချယ်ခွင့်)">
+          <input className={inp} value={settings.printHeaderLine}
+            onChange={e => handleChange({ printHeaderLine: e.target.value })} placeholder="ဥပမာ — ဆိုင်ခွဲ (၁)" />
+        </Field>
+
+        <div>
+          <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block text-[#8B6B4F]">ပြေစာ အရေအတွက် (1–3)</label>
+          <div className="flex items-center gap-3">
+            <button type="button" disabled={settings.printCopies <= 1} onClick={() => handleChange({ printCopies: Math.max(1, settings.printCopies - 1) })} className="w-10 h-10 rounded-xl bg-[#2C2420]/5 font-black text-lg disabled:opacity-30">−</button>
+            <div className="text-sm font-black text-[#2C2420]">{settings.printCopies} စောင်</div>
+            <button type="button" disabled={settings.printCopies >= 3} onClick={() => handleChange({ printCopies: Math.min(3, settings.printCopies + 1) })} className="w-10 h-10 rounded-xl bg-[#2C2420]/5 font-black text-lg disabled:opacity-30">+</button>
+          </div>
+        </div>
+
         <div className="flex items-center justify-between p-4 bg-[#2C2420]/5 rounded-2xl">
           <div>
-            <div className="text-sm font-black text-[#2C2420]">Print Preview ပြသမည်</div>
-            <div className="text-[9px] opacity-40 font-bold mt-0.5">Print မတိုင်မီ preview ကြည့်ရမည်</div>
+            <div className="text-sm font-black text-[#2C2420]">ရောင်းပြီးတိုင်း ပြေစာ အလိုအလျောက် ထုတ်မည်</div>
+            <div className="text-[9px] opacity-40 font-bold mt-0.5">ပိတ်ထားလျှင် ပြေစာခလုတ်ကို လက်ဖြင့် နှိပ်ရမည်။ အကြွေးပြေစာလည်း အတူတူ သက်ရောက်သည်။ Recipe ဖွင့်ထားလျှင် မီးဖိုချောင် လက်မှတ်လည်း အလိုအလျောက် ထုတ်ပါမည်။</div>
+          </div>
+          <button onClick={() => handleChange({ autoPrintReceipt: !settings.autoPrintReceipt })}
+            className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${settings.autoPrintReceipt ? 'bg-[#2C2420]' : 'bg-[#2C2420]/20'}`}>
+            <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${settings.autoPrintReceipt ? 'left-7' : 'left-1'}`} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between p-4 bg-[#2C2420]/5 rounded-2xl">
+          <div>
+            <div className="text-sm font-black text-[#2C2420]">Print Dialog အလိုအလျောက် ဖွင့်မည်</div>
+            <div className="text-[9px] opacity-40 font-bold mt-0.5">ဖွင့်ထားလျှင် ပြေစာထုတ်သည့်အခါ Print Dialog အလိုအလျောက် ပေါ်လာမည်။ ပိတ်ထားလျှင် ပြေစာကို ဝင်းဒိုးအဖြစ် ဖွင့်ပြပြီး လက်ဖြင့် Print နှိပ်ရမည်။</div>
           </div>
           <button onClick={() => handleChange({ showPrintPreview: !settings.showPrintPreview })}
             className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${settings.showPrintPreview ? 'bg-[#2C2420]' : 'bg-[#2C2420]/20'}`}>
             <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all ${settings.showPrintPreview ? 'left-7' : 'left-1'}`} />
           </button>
         </div>
+
+        <Field label="အစီရင်ခံစာ စာရွက်အရွယ်အစား">
+          <div className="grid grid-cols-3 gap-2">
+            {REPORT_SIZES.map(p => (
+              <button key={p.value} type="button" onClick={() => handleChange({ reportPaperSize: p.value })}
+                className={`p-3 rounded-2xl border-2 text-left transition-colors ${
+                  settings.reportPaperSize === p.value
+                    ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                    : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+                }`}>
+                <div className="font-black text-sm">{p.label}</div>
+                <div className={`text-[8px] font-bold mt-0.5 ${settings.reportPaperSize === p.value ? 'opacity-60' : 'opacity-40'}`}>{p.desc}</div>
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="ပရင်တာ ချိတ်ဆက်မှု">
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" onClick={() => handleChange({ printConnection: 'dialog' })}
+              className={`p-3 rounded-2xl border-2 text-left transition-colors ${
+                settings.printConnection === 'dialog'
+                  ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                  : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+              }`}>
+              <div className="font-black text-sm">Browser Dialog</div>
+              <div className="text-[8px] font-bold mt-0.5 opacity-60">စက်တိုင်းတွင် ရသည်</div>
+            </button>
+            <button type="button" disabled={!usbSupported} onClick={() => handleChange({ printConnection: 'usb' })}
+              className={`p-3 rounded-2xl border-2 text-left transition-colors disabled:opacity-40 ${
+                settings.printConnection === 'usb'
+                  ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                  : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+              }`}>
+              <div className="font-black text-sm">USB Thermal (စမ်းသပ်ဆဲ)</div>
+              <div className="text-[8px] font-bold mt-0.5 opacity-60">Chrome / Edge သာ</div>
+            </button>
+            <button type="button" disabled={!btSupported} onClick={() => handleChange({ printConnection: 'bluetooth' })}
+              className={`p-3 rounded-2xl border-2 text-left transition-colors disabled:opacity-40 ${
+                settings.printConnection === 'bluetooth'
+                  ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                  : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+              }`}>
+              <div className="font-black text-sm">Bluetooth (စမ်းသပ်ဆဲ)</div>
+              <div className="text-[8px] font-bold mt-0.5 opacity-60">Chrome / Edge သာ</div>
+            </button>
+          </div>
+          <div className="text-[9px] opacity-40 font-bold mt-2">iPhone/iPad တွင် တိုက်ရိုက် Thermal ပရင်တာ မရပါ — Browser Dialog / AirPrint ဖြင့်သာ ထုတ်နိုင်ပါသည်။ တိုက်ရိုက် ချိတ်ဆက်မှုသည် ဤစက်အတွက်သာ ဖြစ်ပြီး အခြားစက်သို့ Sync မလုပ်ပါ။</div>
+        </Field>
+
+        {settings.printConnection !== 'dialog' && (
+          <div className="space-y-3 p-4 bg-[#2C2420]/5 rounded-2xl">
+            <div className="text-sm font-black text-[#2C2420]">{pairedPrinterName ? 'ချိတ်ဆက်ထားသော ပရင်တာ — ' + pairedPrinterName : 'ချိတ်ဆက်ထားသော ပရင်တာ မရှိပါ'}</div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { void handlePairPrinter('main'); }} className="flex-1 py-2.5 rounded-xl bg-[#2C2420] text-[#FDFCF8] font-black text-xs">Pair ပရင်တာ</button>
+              {pairedPrinterName && (
+                <button type="button" onClick={() => handleUnpairPrinter('main')} className="flex-1 py-2.5 rounded-xl border-2 border-[#2C2420]/15 font-black text-xs text-[#2C2420]">Unpair</button>
+              )}
+            </div>
+            {settings.printConnection === 'bluetooth' && (
+              <div className="space-y-3">
+                <Field label="Bluetooth Service UUID">
+                  <input className={inp} value={settings.btServiceUuid}
+                    onChange={e => handleChange({ btServiceUuid: e.target.value })} placeholder="000018f0-0000-1000-8000-00805f9b34fb" />
+                </Field>
+                <Field label="Bluetooth Write Characteristic UUID">
+                  <input className={inp} value={settings.btWriteUuid}
+                    onChange={e => handleChange({ btWriteUuid: e.target.value })} placeholder="00002af1-0000-1000-8000-00805f9b34fb" />
+                </Field>
+                <Field label="Bluetooth Notify Characteristic UUID">
+                  <input className={inp} value={settings.btNotifyUuid}
+                    onChange={e => handleChange({ btNotifyUuid: e.target.value })} placeholder="00002af0-0000-1000-8000-00805f9b34fb" />
+                </Field>
+              </div>
+            )}
+            <button type="button" onClick={handleTestPrint} disabled={testBusy || (settings.printConnection !== 'dialog' && !pairedPrinterName)}
+              className="w-full py-3 rounded-2xl bg-[#2C2420] text-[#FDFCF8] font-black text-xs uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
+              <Printer size={14} /> {testBusy ? 'ပို့နေသည်…' : 'Test Print ထုတ်မည်'}
+            </button>
+            {testMsg && <div className="text-[11px] font-bold text-[#2C2420]/70 text-center">{testMsg}</div>}
+          </div>
+        )}
+
+        {settings.printConnection !== 'dialog' && modules.recipe && (
+          <div>
+            <label className="text-[9px] font-black uppercase tracking-widest opacity-40 mb-2 block text-[#8B6B4F]">မီးဖိုချောင် ပရင်တာ</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => handleChange({ kitchenPrinter: 'same' })}
+                className={`p-3 rounded-2xl border-2 text-left transition-colors ${
+                  settings.kitchenPrinter === 'same'
+                    ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                    : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+                }`}>
+                <div className="font-black text-sm">ပြေစာ ပရင်တာနှင့် အတူ</div>
+              </button>
+              <button type="button" onClick={() => handleChange({ kitchenPrinter: 'separate' })}
+                className={`p-3 rounded-2xl border-2 text-left transition-colors ${
+                  settings.kitchenPrinter === 'separate'
+                    ? 'border-[#2C2420] bg-[#2C2420] text-[#FDFCF8]'
+                    : 'border-[#2C2420]/10 hover:border-[#8B6B4F]/40'
+                }`}>
+                <div className="font-black text-sm">သီးခြား ပရင်တာ</div>
+              </button>
+            </div>
+            {settings.kitchenPrinter === 'separate' && (
+              <div className="mt-3 space-y-2">
+                <div className="text-sm font-black text-[#2C2420]">{pairedKitchenName ? 'ချိတ်ဆက်ထားသည် — ' + pairedKitchenName : 'မီးဖိုချောင် ပရင်တာ ချိတ်ဆက်ထားခြင်း မရှိပါ'}</div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => { void handlePairPrinter('kitchen'); }} className="flex-1 py-2.5 rounded-xl bg-[#2C2420] text-[#FDFCF8] font-black text-xs">Pair မီးဖိုချောင် ပရင်တာ</button>
+                  {pairedKitchenName && (
+                    <button type="button" onClick={() => handleUnpairPrinter('kitchen')} className="flex-1 py-2.5 rounded-xl border-2 border-[#2C2420]/15 font-black text-xs text-[#2C2420]">Unpair</button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <button onClick={previewReceipt}
           className="w-full py-3 border-2 border-dashed border-[#2C2420]/15 rounded-2xl font-black uppercase tracking-widest text-xs text-[#2C2420]/40 hover:border-[#8B6B4F]/50 hover:text-[#8B6B4F] transition-colors flex items-center justify-center gap-2">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { db, type Product, type SaleItem, type Customer, type Credit, type ShopModules, getSettings } from '@/lib/db';
 import { roundQty, formatQty, formatLevels, hasRecipe, expandDeductions } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
@@ -14,126 +14,14 @@ import { format } from 'date-fns';
 import { useAuth } from '@/hooks/use-auth';
 // KPay QR and logos render as plain <img> (section 6.4): the QR and
 // logo may be Cloudinary URLs, and next/image has no remotePatterns.
+import { printSaleReceipt, printKitchenTicket } from '@/lib/print';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 
-// ── Receipt print (settings-aware, HTML-based) ────────────────
-async function printKitchenTicket(sale: {
-  items: SaleItem[]; tableName?: string; orderType?: 'dine-in' | 'takeaway' | 'delivery'; createdBy: string;
-}) {
-  const settings = await getSettings();
-  const paperWidths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-  const w = paperWidths[settings.paperSize] ?? '80mm';
-  const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-  const orderTypeLabel = sale.orderType === 'dine-in' ? 'ဆိုင်မှာစား' : sale.orderType === 'takeaway' ? 'ယူသွားမည်' : sale.orderType === 'delivery' ? 'ပို့ဆောင်မည်' : '';
-  const linesHtml = sale.items.filter(i => (i.recipeSnapshot ?? []).length > 0 && !i.area).map(i => {
-    const mods = (i.modifiers ?? []).map(m => `<div class="row sub"><span>  + ${escapeHtml(m.optionName)}</span><span></span></div>`).join('');
-    return `<div class="row"><span>${escapeHtml(i.name)} ×${formatQty(i.quantity)}</span><span></span></div>` + mods;
-  }).join('');
-  const html = `<!DOCTYPE html><html><head><title>မီးဖိုချောင်</title>
-<style>
-@page { size: ${w} auto; margin: 4mm; }
-* { box-sizing: border-box; }
-body { font-family: 'Courier New', monospace; font-size: ${fontSize}; width: ${w}; margin: 0 auto; padding: 6px; background: #fff; }
-.c { text-align: center; }
-.b { font-weight: bold; }
-.line { border-top: 1px dashed #000; margin: 5px 0; }
-.row { display: flex; justify-content: space-between; gap: 8px; }
-.row.sub span:first-child { padding-left: 10px; }
-img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }
-</style></head><body>
-${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
-<div class="c b">${escapeHtml(settings.shopName)}</div>
-<div class="c b">မီးဖိုချောင်</div>
-<div class="line"></div>
-<div class="row"><span>ရက်စွဲ:</span><span>${new Date().toLocaleString('my-MM')}</span></div>
-${sale.tableName || sale.orderType ? `<div class="row"><span>စားပွဲ:</span><span>${escapeHtml(sale.tableName ?? '')}${sale.tableName && sale.orderType ? ' · ' : ''}${orderTypeLabel}</span></div>` : ''}
-<div class="line"></div>
-${linesHtml}
-<div class="line"></div>
-</body></html>`;
-  const win = window.open('', '_blank', 'width=440,height=680');
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  if (settings.showPrintPreview) {
-    setTimeout(() => win.print(), 400);
-  }
-}
+// Kitchen tickets are printed by lib/print.ts (printKitchenTicket, v2.6).
 
-// Escape user-entered text interpolated into printed HTML (v2.1 §I-5).
-// Module scope so printReceipt and printKitchenTicket share it.
-function escapeHtml(s: string): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+// HTML escaping for printed documents lives in lib/print.ts (escapeHtml, v2.6).
 
-async function printReceipt(sale: {
-  items: SaleItem[]; total: number; subtotal: number; discountAmount: number;
-  taxAmount?: number;
-  tableName?: string; orderType?: 'dine-in' | 'takeaway' | 'delivery';
-  pointsEarned: number; pointsRedeemed: number; paymentMethod: string;
-  kpayPhone?: string; customerName?: string; createdBy: string;
-}) {
-  const settings = await getSettings();
-  const pm = sale.paymentMethod === 'cash' ? 'ငွေသား'
-    : sale.paymentMethod === 'kpay' ? `KPay (${settings.kpayPhone || sale.kpayPhone || ''})`
-    : 'Card';
-
-  const paperWidths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-  const w = paperWidths[settings.paperSize] ?? '80mm';
-  const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-
-  const itemsHtml = sale.items.map(i => {
-    const main = `<div class="row"><span>${escapeHtml(i.name)} ×${formatQty(i.quantity)}</span><span>${i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' MMK'}</span></div>`;
-    const mods = (i.modifiers ?? []).map(m => `<div class="row sub"><span>  + ${escapeHtml(m.optionName)}</span><span>${m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' MMK' : 'ပါဝင်'}</span></div>`).join('');
-    const area = i.area ? `<div class="row sub"><span>${i.area.widthFt} ft × ${i.area.lengthFt} ft = ${i.area.sqFt} sq ft @ ${i.area.ratePerSqFt}/sq ft</span><span></span></div>` : '';
-    return main + mods + area;
-  }).join('');
-
-  const html = `<!DOCTYPE html><html><head><title>ပြေစာ</title>
-<style>
-@page { size: ${w} auto; margin: 4mm; }
-* { box-sizing: border-box; }
-body { font-family: 'Courier New', monospace; font-size: ${fontSize}; width: ${w}; margin: 0 auto; padding: 6px; background: #fff; }
-.c { text-align: center; }
-.b { font-weight: bold; }
-.line { border-top: 1px dashed #000; margin: 5px 0; }
-.row { display: flex; justify-content: space-between; gap: 8px; }
-.row span:last-child { text-align: right; white-space: nowrap; }
-.row.sub span:first-child { padding-left: 10px; }
-img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }
-</style></head><body>
-${(settings.shopLogoUrl || settings.shopLogo) ? `<img class="logo" src="${settings.shopLogoUrl || settings.shopLogo}" />` : ''}
-<div class="c b">${escapeHtml(settings.shopName)}</div>
-${settings.shopAddress ? `<div class="c" style="font-size:0.9em">${escapeHtml(settings.shopAddress)}</div>` : ''}
-${settings.shopPhone ? `<div class="c" style="font-size:0.9em">Ph: ${escapeHtml(settings.shopPhone)}</div>` : ''}
-<div class="line"></div>
-<div class="row"><span>ရက်စွဲ:</span><span>${new Date().toLocaleString('my-MM')}</span></div>
-<div class="row"><span>ရောင်းသူ:</span><span>${escapeHtml(sale.createdBy)}</span></div>
-${sale.customerName ? `<div class="row"><span>ဝယ်သူ:</span><span>${escapeHtml(sale.customerName)}</span></div>` : ''}
-${sale.tableName || sale.orderType ? `<div class="row"><span>စားပွဲ:</span><span>${escapeHtml(sale.tableName ?? '')}${sale.tableName && sale.orderType ? ' · ' : ''}${sale.orderType === 'dine-in' ? 'ဆိုင်မှာစား' : sale.orderType === 'takeaway' ? 'ယူသွားမည်' : sale.orderType === 'delivery' ? 'ပို့ဆောင်မည်' : ''}</span></div>` : ''}
-<div class="line"></div>
-${itemsHtml}
-<div class="line"></div>
-<div class="row"><span>အသားတင်:</span><span>${sale.subtotal.toLocaleString()} MMK</span></div>
-${sale.discountAmount > 0 ? `<div class="row"><span>လျှော့စျေး:</span><span>-${sale.discountAmount.toLocaleString()} MMK</span></div>` : ''}
-${sale.taxAmount && sale.taxAmount > 0 ? `<div class="row"><span>အခွန်:</span><span>${sale.taxAmount.toLocaleString()} MMK</span></div>` : ''}
-${sale.pointsRedeemed > 0 ? `<div class="row"><span>မှတ်ကြေး:</span><span>-${(sale.pointsRedeemed * 10).toLocaleString()} MMK</span></div>` : ''}
-<div class="line"></div>
-<div class="row b"><span>ကျသင့်ငွေ</span><span>${sale.total.toLocaleString()} MMK</span></div>
-<div class="row"><span>ငွေပေး:</span><span>${pm}</span></div>
-<div class="line"></div>
-${sale.pointsEarned > 0 ? `<div class="c">ရရှိသောအမှတ်: +${sale.pointsEarned}</div>` : ''}
-<div class="c">${settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်'}</div>
-</body></html>`;
-
-  const win = window.open('', '_blank', 'width=440,height=680');
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  if (settings.showPrintPreview) {
-    setTimeout(() => win.print(), 400);
-  }
-}
+// Sale receipts are printed by lib/print.ts (printSaleReceipt, v2.6).
 
 // ── Memoised product card ─────────────────────────────────────
 function lineKeyOf(item: SaleItem): string { return item.lineKey ?? item.productId; }
@@ -280,6 +168,7 @@ export default function PosPage() {
   const [isKPayModalOpen, setIsKPayModalOpen] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'kpay' | 'card'>('cash');
   const [checkoutDone, setCheckoutDone] = useState(false);
+  const autoPrintRef = useRef(false);
   const [isCreditMode, setIsCreditMode] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
 
@@ -972,11 +861,40 @@ export default function PosPage() {
   };
 
   const resetCart = () => {
+    autoPrintRef.current = false;
     setCart([]); setSelectedCustomer(null); setDiscountValue(0); setRedeemPoints(0);
     setIsCheckoutOpen(false); setCheckoutDone(false); setIsCartOpen(false);
     setIsCreditMode(false); setNewCustomerName(''); setNewCustomerPhone('');
     setSelectedTable(null); setOrderType('takeaway'); setEditQuotation(null); setPendingConversion(null);
   };
+
+  // Auto-print (v2.6): runs ONLY after the sale/credit transaction
+  // has committed — checkoutDone is set after the Dexie transaction
+  // resolves, never before. A print failure here can never fail the
+  // checkout: the print helpers report failures themselves and the
+  // sale stands. The ref guard prints at most once per checkout.
+  // Kitchen tickets auto-print under the SAME toggle, only when the
+  // Recipe module is ON and the sale has kitchen-eligible lines
+  // (the same filter as the manual kitchen button, which is unchanged).
+  useEffect(() => {
+    if (!checkoutDone || autoPrintRef.current) return;
+    autoPrintRef.current = true;
+    void (async () => {
+      try {
+        const s = await getSettings();
+        if (!s.autoPrintReceipt || cart.length === 0) return;
+        await printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
+      } catch { /* already reported by the print helper */ }
+      try {
+        const s = await getSettings();
+        if (!s.autoPrintReceipt || cart.length === 0) return;
+        if (!modules.recipe) return;
+        const hasKitchenLines = cart.some((i) => (i.recipeSnapshot ?? []).length > 0 && !i.area);
+        if (!hasKitchenLines) return;
+        await printKitchenTicket({ items: cart, tableName: selectedTable?.name, orderType, createdBy: session?.username ?? 'unknown' });
+      } catch { /* already reported by the print helper */ }
+    })();
+  }, [checkoutDone]);
 
   // ── Cart Panel ─────────────────────────────────────────────
   const CartPanel = () => (
@@ -1504,19 +1422,17 @@ export default function PosPage() {
               </div>
               <div className="flex flex-col gap-2 pt-2">
                 {modules.recipe && cart.some(i => (i.recipeSnapshot ?? []).length > 0 && !i.area) && (
-                  <button onClick={() => { printKitchenTicket({ items: cart, tableName: selectedTable?.name, orderType, createdBy: session?.username ?? 'unknown' }); }}
+                  <button onClick={() => { void printKitchenTicket({ items: cart, tableName: selectedTable?.name, orderType, createdBy: session?.username ?? 'unknown' }); }}
                     className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
                     <Printer size={16} /> မီးဖိုချောင် လက်မှတ်ထုတ်မည်
                   </button>
                 )}
-                {!isCreditMode && (
                   <button onClick={() => {
-                    printReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown' });
+                    void printSaleReceipt({ items: cart, total, subtotal, taxAmount, tableName: selectedTable?.name, orderType, discountAmount: txnDiscount + pointsDiscount, pointsEarned, pointsRedeemed: redeemPoints, paymentMethod, kpayPhone, customerName: currentCustomer?.name, createdBy: session?.username ?? 'unknown', creditRemaining: isCreditMode ? total : undefined });
                     resetCart();
                   }} className="w-full py-3.5 bg-[#2C2420] text-[#FDFCF8] rounded-xl font-black uppercase tracking-widest text-sm flex items-center justify-center gap-2 hover:bg-[#8B6B4F]">
                     <Printer size={16} /> ပြေစာထုတ်မည်
                   </button>
-                )}
                 <button onClick={resetCart}
                   className="w-full py-3 border border-[#2C2420]/10 rounded-xl font-black uppercase tracking-widest text-xs hover:bg-[#2C2420]/5">
                   ဆက်ရောင်းမည်

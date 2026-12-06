@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type CashSession } from '@/lib/db';
+import { printCashReport } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useAuth } from '@/hooks/use-auth';
@@ -66,34 +67,7 @@ export default function CashPage() {
 
   const printReport = () => {
     if (!activeSession || !sessionStats) return;
-    const diff = (parseFloat(closingCash) || 0) - sessionStats.expectedCash;
-    const html = `
-      <html><head><style>
-        body{font-family:monospace;font-size:12px;max-width:320px;margin:auto;padding:10px}
-        h2{text-align:center;font-size:14px} .row{display:flex;justify-content:space-between;margin:4px 0}
-        .bold{font-weight:900} .line{border-top:1px dashed #000;margin:8px 0}
-        .big{font-size:18px;font-weight:900;text-align:center}
-      </style></head><body>
-        <h2>တစ်ရက်ပိတ်အစီရင်ခံ</h2>
-        <div class="row"><span>${activeSession.openedBy}</span><span>${format(new Date(activeSession.openedAt),'dd/MM/yy HH:mm')}</span></div>
-        <div class="line"/>
-        <div class="row bold"><span>ဖွင့်ချိန်ငွေ</span><span>${fmt(activeSession.openingCash)} Ks</span></div>
-        <div class="line"/>
-        <div class="row"><span>ရောင်းအားစုစုပေါင်း (${sessionStats.count} ကြိမ်)</span><span>${fmt(sessionStats.totalSales)} Ks</span></div>
-        <div class="row"><span>— Cash</span><span>${fmt(sessionStats.cashSales)} Ks</span></div>
-        <div class="row"><span>— KPay</span><span>${fmt(sessionStats.kpaySales)} Ks</span></div>
-        <div class="row"><span>— Card</span><span>${fmt(sessionStats.cardSales)} Ks</span></div>
-        <div class="row"><span>— အကြွေးရောင်း</span><span>${fmt(sessionStats.creditsTotal)} Ks</span></div>
-        <div class="row"><span>ကုန်ကျစရိတ်</span><span>-${fmt(sessionStats.dayExpenses)} Ks</span></div>
-        <div class="line"/>
-        <div class="row bold"><span>ရှိသင့်သော Cash</span><span>${fmt(sessionStats.expectedCash)} Ks</span></div>
-        ${closingCash ? `<div class="row bold"><span>စစ်ဆေးတွေ့ Cash</span><span>${fmt(parseFloat(closingCash)||0)} Ks</span></div>
-        <div class="big" style="color:${diff>=0?'green':'red'}">${diff>=0?'+':''}${fmt(diff)} Ks</div>` : ''}
-      </body></html>`;
-    const w = window.open('', '_blank', 'width=400,height=600');
-    w?.document.write(html);
-    w?.document.close();
-    w?.print();
+    void printCashReport({ session: activeSession, stats: sessionStats, closingCashText: closingCash });
   };
 
   return (

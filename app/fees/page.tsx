@@ -2,17 +2,14 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type FeePlan, type Student, type FeeBill, type FeePayment, type ShopModules, getSettings } from '@/lib/db';
+import { printFeeReceiptDocument } from '@/lib/print';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
 import { Search, X, Printer, Plus, Edit2, CheckCircle, Clock, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
-// Same escaping as printReceipt/printQuotation: user-entered names
-// must never break out of the printed HTML.
-function escapeHtml(s: string): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+// HTML escaping for printed documents lives in lib/print.ts (escapeHtml, v2.6).
 
 const MY_MONTHS = ['ဇန်နဝါရီ', 'ဖေဖော်ဝါရီ', 'မတ်', 'ဧပြီ', 'မေ', 'ဇွန်', 'ဇူလိုင်', 'သြဂုတ်', 'စက်တင်ဘာ', 'အောက်တိုဘာ', 'နိုဝင်ဘာ', 'ဒီဇင်ဘာ'];
 const DISCOUNT_CHIPS = ['မောင်နှမ', 'ပညာသင်ဆု', 'အခြား'];
@@ -77,55 +74,7 @@ function FeeStatusBadge({ bill }: { bill: FeeBill }) {
   return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-red-50 text-red-600 px-2 py-1 rounded-full"><AlertCircle size={10} /> {remaining.toLocaleString()} MMK</span>;
 }
 
-// Fee receipt: a local mirror of printReceipt/printQuotation (paper
-// widths, logo, footer, window.open HTML). It does NOT fabricate a
-// Sale: fee rows are rendered directly from the bill + payments.
-async function printFeeReceipt(bill: FeeBill, payments: FeePayment[]) {
-  const settings = await getSettings();
-  const paperWidths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-  const w = paperWidths[settings.paperSize] ?? '80mm';
-  const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-  const sorted = [...payments].sort((a, b) => a.createdAt - b.createdAt);
-  const latest = sorted[sorted.length - 1];
-  let payHtml = '';
-  for (const p of sorted) {
-    payHtml += '<div class="row"><span>' + format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabel(p.method) + '</span><span>' + p.amount.toLocaleString() + ' MMK</span></div>';
-  }
-  const html = '<!DOCTYPE html><html><head><title>Fee Receipt</title>'
-    + '<style>@page { size: ' + w + ' auto; margin: 4mm; } * { box-sizing: border-box; } body { font-family: "Courier New", monospace; font-size: ' + fontSize + '; width: ' + w + '; margin: 0 auto; padding: 6px; background: #fff; } .c { text-align: center; } .b { font-weight: bold; } .line { border-top: 1px dashed #000; margin: 5px 0; } .row { display: flex; justify-content: space-between; gap: 8px; } .row span:last-child { text-align: right; white-space: nowrap; } img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }</style></head><body>'
-    + ((settings.shopLogoUrl || settings.shopLogo) ? '<img class="logo" src="' + (settings.shopLogoUrl || settings.shopLogo) + '" />' : '')
-    + '<div class="c b">' + escapeHtml(settings.shopName) + '</div>'
-    + '<div class="c b">လခပြေစာ / Fee Receipt</div>'
-    + (settings.shopAddress ? '<div class="c" style="font-size:0.9em">' + escapeHtml(settings.shopAddress) + '</div>' : '')
-    + (settings.shopPhone ? '<div class="c" style="font-size:0.9em">Ph: ' + escapeHtml(settings.shopPhone) + '</div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="row"><span>လခနံပါတ်:</span><span>' + escapeHtml(bill.billNo) + '</span></div>'
-    + '<div class="row"><span>ရက်စွဲ:</span><span>' + format(bill.createdAt, 'dd/MM/yyyy HH:mm') + '</span></div>'
-    + '<div class="row"><span>လက်ခံသူ:</span><span>' + escapeHtml(bill.createdBy) + '</span></div>'
-    + '<div class="row"><span>ကျောင်းသား:</span><span>' + escapeHtml(bill.studentName) + ' · ' + escapeHtml(bill.grade) + '</span></div>'
-    + '<div class="row"><span>ကာလ:</span><span>' + escapeHtml(bill.periodLabel) + '</span></div>'
-    + '<div class="row"><span>လခပုံစံ:</span><span>' + escapeHtml(bill.planName) + '</span></div>'
-    + (bill.dueDate ? '<div class="row"><span>ပေးရမည့်ရက်:</span><span>' + format(bill.dueDate, 'dd/MM/yyyy') + '</span></div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="row"><span>လခပမာဏ:</span><span>' + bill.amount.toLocaleString() + ' MMK</span></div>'
-    + (bill.discountAmount > 0 ? '<div class="row"><span>လျှော့စျေး:</span><span>-' + bill.discountAmount.toLocaleString() + ' MMK' + (bill.discountReason ? ' (' + escapeHtml(bill.discountReason) + ')' : '') + '</span></div>' : '')
-    + '<div class="row b"><span>ကျသင့်ငွေ</span><span>' + bill.total.toLocaleString() + ' MMK</span></div>'
-    + '<div class="line"></div>'
-    + payHtml
-    + '<div class="row"><span>ပေးပြီး:</span><span>' + bill.paidAmount.toLocaleString() + ' MMK</span></div>'
-    + '<div class="row b"><span>ကျန်ရှိသော</span><span>' + Math.max(0, bill.total - bill.paidAmount).toLocaleString() + ' MMK</span></div>'
-    + (latest ? '<div class="row"><span>နောက်ဆုံး ငွေပေးပုံ:</span><span>' + methodLabel(latest.method) + '</span></div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="c">' + escapeHtml(settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်') + '</div>'
-    + '</body></html>';
-  const win = window.open('', '_blank', 'width=440,height=680');
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  if (settings.showPrintPreview) {
-    setTimeout(() => win.print(), 400);
-  }
-}
+// Fee receipts are printed by lib/print.ts (printFeeReceiptDocument, v2.6).
 
 interface DraftBill {
   student: Student;
@@ -755,7 +704,7 @@ export default function FeesPage() {
                       <div className="flex gap-1.5 mt-3 flex-wrap">
                         <button onClick={() => setExpandedId(expandedId === String(b.id) ? null : String(b.id))}
                           className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ပေးချေမှု မှတ်တမ်း</button>
-                        <button onClick={() => printFeeReceipt(b, paymentsFor(String(b.id)))}
+                        <button onClick={() => { void printFeeReceiptDocument(b, paymentsFor(String(b.id))); }}
                           className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}><Printer size={10} /> ပြေစာ</button>
                         {feesOn && !isVoid && b.status !== 'paid' && (<button onClick={() => openPay(b)}
                           className={lineBtn} style={{ background: 'var(--gold)', color: 'var(--ink)', borderColor: 'transparent' }}>ငွေသွင်းမည်</button>)}

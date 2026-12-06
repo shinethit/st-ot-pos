@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { db } from '@/lib/db';
+import { printEodReport } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -75,34 +76,7 @@ function EodSummary({ sales, date }: { sales: ReturnType<typeof useLiveQuery>; d
   }, [todaySales]);
 
   const printEod = () => {
-    const d = format(date, 'dd/MM/yyyy');
-    const html = `<!DOCTYPE html><html><head><title>EOD ${d}</title>
-<style>body{font-family:monospace;font-size:13px;padding:16px;max-width:400px;margin:0 auto}
-.c{text-align:center}.b{font-weight:bold}.line{border-top:1px dashed #000;margin:6px 0}
-.row{display:flex;justify-content:space-between}@page{margin:10mm}</style></head><body>
-<div class="c b" style="font-size:16px">နေ့ပိတ် အစီရင်ခံစာ</div>
-<div class="c">${d}</div>
-<div class="line"></div>
-<div class="row"><span>ငွေသား:</span><span>${totals.cash.toLocaleString()} MMK</span></div>
-<div class="row"><span>KPay:</span><span>${totals.kpay.toLocaleString()} MMK</span></div>
-<div class="row"><span>Card:</span><span>${totals.card.toLocaleString()} MMK</span></div>
-<div class="line"></div>
-<div class="row b"><span>စုစုပေါင်း:</span><span>${totals.total.toLocaleString()} MMK</span></div>
-<div class="row"><span>အရောင်းကြိမ်:</span><span>${totals.txCount} ကြိမ်</span></div>
-<div class="row"><span>ပျမ်းမျှ:</span><span>${totals.avgTx.toLocaleString()} MMK</span></div>
-<div class="line"></div>
-${Object.entries(totals.staffMap).map(([name, d]) =>
-  `<div class="row"><span>${name}:</span><span>${d.count}ကြိမ် / ${d.total.toLocaleString()}</span></div>`
-).join('')}
-<div class="line"></div>
-<div class="c b">အရောင်းရဆုံး ပစ္စည်းများ</div>
-${totals.topItems.map(([name, qty]) => `<div class="row"><span>${name}</span><span>${qty}</span></div>`).join('')}
-</body></html>`;
-    const win = window.open('', '_blank', 'width=440,height=600');
-    if (!win) return;
-    win.document.write(html);
-    win.document.close();
-    setTimeout(() => win.print(), 300);
+    void printEodReport({ date, totals });
   };
 
   return (

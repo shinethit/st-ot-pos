@@ -1,11 +1,19 @@
 {
-  "version": "2.5",
-  "buildNumber": 6,
+  "version": "2.6",
+  "buildNumber": 7,
   "releasedAt": "2026-12-05T00:00:00.000Z",
   "changesMy": [
-    "Cloud Sync ထည့်ထားပါတယ် — ဆိုင်အကောင့်ဖြင့် ဝင်ပြီး စက်အများအပြားမှာ ဒေတာတူညီစွာ သုံးနိုင်ပြီ၊ ဓာတ်ပုံများကို Cloud တွင် သိမ်းပါပြီ။"
+    "ပြေစာ၊ မီးဖိုချောင်၊ ဈေးနှုန်းစာရင်း၊ နေ့ပိတ်၊ Cash၊ လခနှင့် အပ်နှံမှု ပြေစာများ အားလုံး တစ်ခုတည်းသော Print စနစ်ဖြင့် ထုတ်နိုင်ပြီ — Popup ပိတ်ထားလျှင် အကြောင်းကြားပါမည်။",
+    "ပြေစာဟောင်း ပြန်ထုတ်နိုင်ပြီ — Returns နှင့် အကြွေးစာမျက်နှာများတွင် ပြေစာ ပြန်ထုတ်မည် ခလုတ်ပါပြီ။ ပြန်ထုတ်သော ပြေစာတွင် REPRINT ဟုပါပြီး မူရင်းရောင်းရက်ကို ပြပါမည်။",
+    "အကြွေးရောင်းလည်း ပြေစာထုတ်နိုင်ပြီ — ပေးရန် ကျန်ငွေပါဝင်ပါမည်။",
+    "Settings တွင် မိတ္တူအရေအတွက်၊ ခေါင်းစဉ်စာကြောင်း၊ အလိုအလျောက် Print နှင့် အစီရင်ခံစာ စာရွက်အရွယ်အစား ထည့်ထားပြီး Print Dialog အလိုအလျောက် ဖွင့်မည် ခလုတ်အမည်ကို အမှန်အတိုင်း ပြင်ထားပါသည်။",
+    "USB/Bluetooth Thermal Printer တိုက်ရိုက်ချိတ်ဆက်မှု (စမ်းသပ်ဆဲ) ထည့်ထားပါသည် — Chrome/Edge တွင် Printer ချိတ်ပြီး စမ်းထုတ်နိုင်သည်။ iPhone/iPad တွင် Browser Dialog (AirPrint) သာရပါသည်။"
   ],
   "changesEn": [
-    "Cloud sync was added — sign in with a shop account to use the same data on multiple devices, and photos are now stored in the cloud."
+    "All receipts, kitchen tickets, quotations, day-close and cash reports, fee receipts and enrollment receipts now print through one shared print system — and a blocked popup now shows a message instead of failing silently.",
+    "Old receipts can be reprinted — the Returns detail and the Credits expanded view now have a reprint button. A reprint is marked REPRINT and shows the original sale date.",
+    "Credit sales now get a receipt button too, with the amount still owed shown on the receipt.",
+    "Settings now has copy count, a header line, auto-print and a separate report paper size, and the print-dialog toggle label now states what it really does.",
+    "Direct USB/Bluetooth thermal printing (experimental) was added — pair a printer in Chrome/Edge and test print. On iPhone/iPad only the browser dialog (AirPrint) is available."
   ]
 }

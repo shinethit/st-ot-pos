@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { db, type Quotation, getSettings } from '@/lib/db';
+import { printQuotationDocument } from '@/lib/print';
 import { formatQty } from '@/lib/stock';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
@@ -9,11 +10,7 @@ import { Search, X, FileText, Printer, Edit2, Trash2, Copy } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth';
 import { useRouter } from 'next/navigation';
 
-// Same escaping as printReceipt/printKitchenTicket (§I-5): user-entered
-// names must never break out of the printed HTML.
-function escapeHtml(s: string): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+// HTML escaping for printed documents lives in lib/print.ts (escapeHtml, v2.6).
 
 // Expiry is evaluated at read time (§H.3): a draft/sent/accepted row
 // past validUntil is TREATED as expired everywhere.
@@ -38,57 +35,7 @@ const STATUS_STYLE: Record<Quotation['status'], { background: string; color: str
   converted: { background: '#F5F3FF', color: '#6D28D9' },
 };
 
-async function printQuotation(q: Quotation) {
-  const settings = await getSettings();
-  const paperWidths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-  const w = paperWidths[settings.paperSize] ?? '80mm';
-  const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-  const orderTypeLabel = q.orderType === 'dine-in' ? 'ဆိုင်မှာစား' : q.orderType === 'takeaway' ? 'ယူသွားမည်' : q.orderType === 'delivery' ? 'ပို့ဆောင်မည်' : '';
-  let itemsHtml = '';
-  for (const i of q.items) {
-    itemsHtml += '<div class="row"><span>' + escapeHtml(i.name) + ' ×' + formatQty(i.quantity) + '</span><span>' + (i.isGift ? 'FOC' : ((i.price - i.discountAmount) * i.quantity).toLocaleString() + ' MMK') + '</span></div>';
-    for (const m of i.modifiers ?? []) {
-      itemsHtml += '<div class="row sub"><span>  + ' + escapeHtml(m.optionName) + '</span><span>' + (m.priceDelta > 0 ? m.priceDelta.toLocaleString() + ' MMK' : 'ပါဝင်') + '</span></div>';
-    }
-    if (i.area) {
-      itemsHtml += '<div class="row sub"><span>' + i.area.widthFt + ' ft × ' + i.area.lengthFt + ' ft = ' + i.area.sqFt + ' sq ft @ ' + i.area.ratePerSqFt + '/sq ft</span><span></span></div>';
-    }
-  }
-  const html = '<!DOCTYPE html><html><head><title>Quotation</title>'
-    + '<style>@page { size: ' + w + ' auto; margin: 4mm; } * { box-sizing: border-box; } body { font-family: "Courier New", monospace; font-size: ' + fontSize + '; width: ' + w + '; margin: 0 auto; padding: 6px; background: #fff; } .c { text-align: center; } .b { font-weight: bold; } .line { border-top: 1px dashed #000; margin: 5px 0; } .row { display: flex; justify-content: space-between; gap: 8px; } .row span:last-child { text-align: right; white-space: nowrap; } .row.sub span:first-child { padding-left: 10px; } img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }</style></head><body>'
-    + ((settings.shopLogoUrl || settings.shopLogo) ? '<img class="logo" src="' + (settings.shopLogoUrl || settings.shopLogo) + '" />' : '')
-    + '<div class="c b">' + escapeHtml(settings.shopName) + '</div>'
-    + '<div class="c b">Quotation / ဈေးနှုန်းစာရင်း</div>'
-    + (settings.shopAddress ? '<div class="c" style="font-size:0.9em">' + escapeHtml(settings.shopAddress) + '</div>' : '')
-    + (settings.shopPhone ? '<div class="c" style="font-size:0.9em">Ph: ' + escapeHtml(settings.shopPhone) + '</div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="row"><span>နံပါတ်:</span><span>' + escapeHtml(q.quoteNo) + '</span></div>'
-    + '<div class="row"><span>ရက်စွဲ:</span><span>' + format(q.createdAt, 'dd/MM/yyyy HH:mm') + '</span></div>'
-    + '<div class="row"><span>ရောင်းသူ:</span><span>' + escapeHtml(q.createdBy) + '</span></div>'
-    + (q.customerName ? '<div class="row"><span>ဝယ်သူ:</span><span>' + escapeHtml(q.customerName) + (q.customerPhone ? ' (' + escapeHtml(q.customerPhone) + ')' : '') + '</span></div>' : '')
-    + (q.tableName || q.orderType ? '<div class="row"><span>စားပွဲ:</span><span>' + escapeHtml(q.tableName ?? '') + (q.tableName && q.orderType ? ' · ' : '') + orderTypeLabel + '</span></div>' : '')
-    + '<div class="line"></div>'
-    + itemsHtml
-    + '<div class="line"></div>'
-    + '<div class="row"><span>အသားတင်:</span><span>' + q.subtotal.toLocaleString() + ' MMK</span></div>'
-    + (q.discountAmount > 0 ? '<div class="row"><span>လျှော့စျေး:</span><span>-' + q.discountAmount.toLocaleString() + ' MMK</span></div>' : '')
-    + (q.taxAmount && q.taxAmount > 0 ? '<div class="row"><span>အခွန်:</span><span>' + q.taxAmount.toLocaleString() + ' MMK</span></div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="row b"><span>ကျသင့်ငွေ</span><span>' + q.total.toLocaleString() + ' MMK</span></div>'
-    + '<div class="line"></div>'
-    + '<div class="c">ဤဈေးနှုန်း ' + format(q.validUntil, 'dd/MM/yyyy') + ' အထိ အတည်ဖြစ်သည်</div>'
-    + (q.notes ? '<div class="c">' + escapeHtml(q.notes) + '</div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="c">This is an estimate, not a receipt / ဤသည်မှာ ခန့်မှန်းဈေးနှုန်းစာရင်းသာ ဖြစ်ပြီး ငွေလက်ခံဖြတ်ပိုင်းမဟုတ်ပါ</div>'
-    + '</body></html>';
-  const win = window.open('', '_blank', 'width=440,height=680');
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  if (settings.showPrintPreview) {
-    setTimeout(() => win.print(), 400);
-  }
-}
+// Quotations are printed by lib/print.ts (printQuotationDocument, v2.6).
 
 export default function QuotationsPage() {
   const { session } = useAuth();
@@ -331,7 +278,7 @@ export default function QuotationsPage() {
             </div>
             {selected.notes && (<p className="text-xs mb-4" style={{ color: 'var(--ink2)' }}>{selected.notes}</p>)}
             <p className="text-[9px] font-bold text-center mb-4" style={{ color: 'var(--ink-light)' }}>This is an estimate, not a receipt / ဤသည်မှာ ခန့်မှန်းဈေးနှုန်းစာရင်းသာ ဖြစ်ပြီး ငွေလက်ခံဖြတ်ပိုင်းမဟုတ်ပါ</p>
-            <button onClick={() => printQuotation(selected)}
+            <button onClick={() => { void printQuotationDocument(selected); }}
               className="w-full py-3.5 rounded-xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2"
               style={{ background: 'var(--gold)', color: 'var(--ink)' }}>
               <Printer size={14} /> Print ထုတ်မည်

@@ -2,11 +2,12 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type Sale, type SaleItem, type Product } from '@/lib/db';
+import { printSaleReprint } from '@/lib/print';
 import { roundQty, formatQty, expandDeductions } from '@/lib/stock';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
-import { RotateCcw, Search, X, AlertTriangle, CheckCircle, Trash2 } from 'lucide-react';
+import { RotateCcw, Search, X, AlertTriangle, CheckCircle, Trash2, Printer } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
 export default function ReturnsPage() {
@@ -343,6 +344,11 @@ export default function ReturnsPage() {
                   Return မှတ်တမ်းသည် ရောင်းအားစာရင်းတွင် နုတ်ပြီး ပြသပါမည်
                 </div>
 
+                <button onClick={() => { if (selectedSale) void printSaleReprint(selectedSale); }}
+                  className="w-full py-3 rounded-xl font-black uppercase tracking-widest text-xs border flex items-center justify-center gap-2 mb-3"
+                  style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                  <Printer size={14} /> ပြေစာ ပြန်ထုတ်မည် (REPRINT)
+                </button>
                 <div className="flex gap-3">
                   <button onClick={closeModal} className="flex-1 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs border"
                     style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>မလုပ်ပါ</button>

@@ -2,17 +2,14 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type Course, type CourseBatch, type Enrollment, type FeePayment, type ShopModules, getSettings } from '@/lib/db';
+import { printEnrollmentReceiptDocument } from '@/lib/print';
 import { DEFAULT_MODULES } from '@/lib/modules';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
 import { Search, X, Printer, Plus, Edit2, CheckCircle, Clock, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
-// Same escaping as printReceipt/printQuotation: user-entered names
-// must never break out of the printed HTML.
-function escapeHtml(s: string): string {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+// HTML escaping for printed documents lives in lib/print.ts (escapeHtml, v2.6).
 
 const DISCOUNT_CHIPS = ['မောင်နှမ', 'ပညာသင်ဆု', 'အခြား'];
 
@@ -53,58 +50,7 @@ function EnrollStatusBadge({ enr }: { enr: Enrollment }) {
   return <span className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest bg-red-50 text-red-600 px-2 py-1 rounded-full"><AlertCircle size={10} /> {remaining.toLocaleString()} MMK</span>;
 }
 
-// Enrollment receipt: a local mirror of printReceipt/printQuotation
-// (paper widths, logo, footer, window.open HTML). It does NOT
-// fabricate a Sale: course rows are rendered directly from the
-// enrollment + payments. Schedule and dates come from the batch
-// (looked up by the caller); snapshots carry the rest.
-async function printEnrollmentReceipt(enr: Enrollment, payments: FeePayment[], schedule: string, startDate?: number, endDate?: number) {
-  const settings = await getSettings();
-  const paperWidths: Record<string, string> = { '80mm': '80mm', '58mm': '58mm', 'a5': '148mm' };
-  const w = paperWidths[settings.paperSize] ?? '80mm';
-  const fontSize = settings.paperSize === '58mm' ? '11px' : '13px';
-  const sorted = [...payments].sort((a, b) => a.createdAt - b.createdAt);
-  const latest = sorted[sorted.length - 1];
-  let payHtml = '';
-  for (const p of sorted) {
-    payHtml += '<div class="row"><span>' + format(p.createdAt, 'dd/MM/yyyy HH:mm') + ' · ' + methodLabel(p.method) + '</span><span>' + p.amount.toLocaleString() + ' MMK</span></div>';
-  }
-  const html = '<!DOCTYPE html><html><head><title>Enrollment Receipt</title>'
-    + '<style>@page { size: ' + w + ' auto; margin: 4mm; } * { box-sizing: border-box; } body { font-family: "Courier New", monospace; font-size: ' + fontSize + '; width: ' + w + '; margin: 0 auto; padding: 6px; background: #fff; } .c { text-align: center; } .b { font-weight: bold; } .line { border-top: 1px dashed #000; margin: 5px 0; } .row { display: flex; justify-content: space-between; gap: 8px; } .row span:last-child { text-align: right; white-space: nowrap; } img.logo { max-width: 65%; max-height: 55px; object-fit: contain; display: block; margin: 0 auto 4px; }</style></head><body>'
-    + ((settings.shopLogoUrl || settings.shopLogo) ? '<img class="logo" src="' + (settings.shopLogoUrl || settings.shopLogo) + '" />' : '')
-    + '<div class="c b">' + escapeHtml(settings.shopName) + '</div>'
-    + '<div class="c b">အပ်နှံမှု ပြေစာ / Enrollment Receipt</div>'
-    + (settings.shopAddress ? '<div class="c" style="font-size:0.9em">' + escapeHtml(settings.shopAddress) + '</div>' : '')
-    + (settings.shopPhone ? '<div class="c" style="font-size:0.9em">Ph: ' + escapeHtml(settings.shopPhone) + '</div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="row"><span>ရက်စွဲ:</span><span>' + format(enr.createdAt, 'dd/MM/yyyy HH:mm') + '</span></div>'
-    + '<div class="row"><span>လက်ခံသူ:</span><span>' + escapeHtml(enr.createdBy) + '</span></div>'
-    + '<div class="row"><span>သင်တန်း:</span><span>' + escapeHtml(enr.courseName) + '</span></div>'
-    + '<div class="row"><span>အတန်းခွဲ:</span><span>' + escapeHtml(enr.batchName) + '</span></div>'
-    + (schedule ? '<div class="row"><span>အချိန်ဇယား:</span><span>' + escapeHtml(schedule) + '</span></div>' : '')
-    + (startDate ? '<div class="row"><span>စတင်ရက်:</span><span>' + format(startDate, 'dd/MM/yyyy') + '</span></div>' : '')
-    + (endDate ? '<div class="row"><span>ပြီးဆုံးရက်:</span><span>' + format(endDate, 'dd/MM/yyyy') + '</span></div>' : '')
-    + '<div class="row"><span>သင်ယူသူ:</span><span>' + escapeHtml(enr.name) + (enr.phone ? ' · ' + escapeHtml(enr.phone) : '') + '</span></div>'
-    + '<div class="line"></div>'
-    + '<div class="row"><span>သင်တန်းကြေး:</span><span>' + (enr.total + enr.discountAmount).toLocaleString() + ' MMK</span></div>'
-    + (enr.discountAmount > 0 ? '<div class="row"><span>လျှော့စျေး:</span><span>-' + enr.discountAmount.toLocaleString() + ' MMK' + (enr.discountReason ? ' (' + escapeHtml(enr.discountReason) + ')' : '') + '</span></div>' : '')
-    + '<div class="row b"><span>ကျသင့်ငွေ</span><span>' + enr.total.toLocaleString() + ' MMK</span></div>'
-    + '<div class="line"></div>'
-    + payHtml
-    + '<div class="row"><span>ပေးပြီး:</span><span>' + enr.paidAmount.toLocaleString() + ' MMK</span></div>'
-    + '<div class="row b"><span>ကျန်ရှိသော</span><span>' + Math.max(0, enr.total - enr.paidAmount).toLocaleString() + ' MMK</span></div>'
-    + (latest ? '<div class="row"><span>နောက်ဆုံး ငွေပေးပုံ:</span><span>' + methodLabel(latest.method) + '</span></div>' : '')
-    + '<div class="line"></div>'
-    + '<div class="c">' + escapeHtml(settings.receiptFooter || 'ကျေးဇူးတင်ပါသည်') + '</div>'
-    + '</body></html>';
-  const win = window.open('', '_blank', 'width=440,height=680');
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  if (settings.showPrintPreview) {
-    setTimeout(() => win.print(), 400);
-  }
-}
+// Enrollment receipts are printed by lib/print.ts (printEnrollmentReceiptDocument, v2.6).
 
 export default function CoursesPage() {
   const { session } = useAuth();
@@ -758,7 +704,7 @@ export default function CoursesPage() {
                   <div className="flex gap-1.5 mt-3 flex-wrap">
                     <button onClick={() => setExpandedId(expandedId === String(e.id) ? null : String(e.id))}
                       className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>ပေးချေမှု မှတ်တမ်း</button>
-                    <button onClick={() => printEnrollmentReceipt(e, paymentsForEnroll(String(e.id)), batch?.schedule ?? '', batch?.startDate, batch?.endDate)}
+                    <button onClick={() => { void printEnrollmentReceiptDocument(e, paymentsForEnroll(String(e.id)), batch?.schedule ?? '', batch?.startDate, batch?.endDate); }}
                       className={lineBtn} style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}><Printer size={10} /> ပြေစာ</button>
                     {coursesOn && !isCancelled && e.status !== 'paid' && (<button onClick={() => openPay(e)}
                       className={lineBtn} style={{ background: 'var(--gold)', color: 'var(--ink)', borderColor: 'transparent' }}>ငွေသွင်းမည်</button>)}

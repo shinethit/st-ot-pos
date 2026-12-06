@@ -518,6 +518,15 @@ export interface AppSettings {
   // Printer
   paperSize: '80mm' | '58mm' | 'a5';
   showPrintPreview: boolean;
+  printCopies: number;        // 1-3, default 1 (v2.6)
+  printHeaderLine: string;    // optional line under the shop name (v2.6)
+  autoPrintReceipt: boolean;  // print the receipt right after checkout (v2.6)
+  printConnection: 'dialog' | 'usb' | 'bluetooth'; // default 'dialog' (v2.6)
+  kitchenPrinter: 'same' | 'separate'; // direct-path kitchen destination (v2.6)
+  reportPaperSize: 'a4' | 'a5' | '80mm'; // EOD/cash reports (v2.6)
+  btServiceUuid: string;       // BLE GATT service UUID, XPrinter default (v2.6)
+  btWriteUuid: string;         // BLE write characteristic UUID (v2.6)
+  btNotifyUuid: string;        // BLE notify characteristic UUID (v2.6)
   // Absent on pre-v2.3 rows: getSettings() merges DEFAULT_SETTINGS.
   // The one-time detection reads the RAW row, never this merge.
   modules?: ShopModules;
@@ -871,6 +880,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   paperSize: '80mm',
   showPrintPreview: true,
   receiptFooter: 'ကျေးဇူးတင်ပါသည်',
+  printCopies: 1,
+  printHeaderLine: '',
+  autoPrintReceipt: false,
+  printConnection: 'dialog',
+  kitchenPrinter: 'same',
+  reportPaperSize: 'a4',
+  btServiceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+  btWriteUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+  btNotifyUuid: '00002af0-0000-1000-8000-00805f9b34fb',
   pointsPerAmount: 1000,
   globalMarkupPct: 30,
   taxPct: 0,

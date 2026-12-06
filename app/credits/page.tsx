@@ -2,9 +2,10 @@
 
 import React, { useState, useMemo } from 'react';
 import { db, type Credit } from '@/lib/db';
+import { printCreditReprint } from '@/lib/print';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { format } from 'date-fns';
-import { X, CheckCircle, Clock, AlertCircle, ChevronDown, ChevronUp, ShoppingBag, Truck, Plus } from 'lucide-react';
+import { X, CheckCircle, Clock, AlertCircle, ChevronDown, ChevronUp, ShoppingBag, Truck, Plus, Printer } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 
 function StatusBadge({ status, remaining }: { status: Credit['status']; remaining: number }) {
@@ -251,6 +252,13 @@ export default function CreditsPage() {
                         </div>
                       ))}
                     </div>
+                  )}
+                  {!isPurchase && (
+                    <button onClick={() => { void printCreditReprint(credit); }}
+                      className="w-full py-2.5 rounded-xl font-black uppercase tracking-widest text-xs border flex items-center justify-center gap-2"
+                      style={{ borderColor: 'var(--line)', color: 'var(--ink)' }}>
+                      <Printer size={14} /> ပြေစာ ပြန်ထုတ်မည် (REPRINT)
+                    </button>
                   )}
                 </div>
               )}
